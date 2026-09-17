@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Square } from 'lucide-react'
+import { ArrowUp, ListPlus, Square } from 'lucide-react'
 import type { Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
 import { BlockView } from './Blocks'
@@ -64,7 +64,7 @@ export function ChatView({ session }: { session: Session }) {
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder={busy ? 'Nachricht wird nach dem aktuellen Schritt gesendet…' : 'Was soll der Agent tun?'}
+          placeholder={busy ? 'Nachricht in die Warteschlange stellen…' : 'Was soll der Agent tun?'}
           rows={Math.min(8, Math.max(1, text.split('\n').length))}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -73,7 +73,11 @@ export function ChatView({ session }: { session: Session }) {
             }
           }}
         />
-        {busy ? (
+        {busy && text.trim() ? (
+          <button className="primary send" onClick={send} title="In Warteschlange (Enter)">
+            <ListPlus size={17} />
+          </button>
+        ) : busy ? (
           <button className="stop" onClick={() => client?.send({ t: 'interrupt', sessionId: session.id })} title="Stop">
             <Square size={14} fill="currentColor" />
           </button>

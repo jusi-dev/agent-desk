@@ -76,6 +76,8 @@ export class CoreServer {
   private terms: TerminalManager
   private approvals = new Map<string, PendingApproval>() // requestId -> pending
   private running = new Set<string>()
+  /** Prompts sent while a turn is active, run in order afterwards. */
+  private queues = new Map<string, { blockId: string; text: string }[]>()
   private version: string
   private tunnels: TunnelManager
   /** Host hook (Electron main) for native notifications. */
@@ -292,6 +294,12 @@ export class CoreServer {
       case 'interrupt': {
         const s = this.store.get(msg.sessionId)
         if (s) await this.providers[s.provider].interrupt(s.id)
+        return
+      }
+      case 'queue.remove': {
+        const q = this.queues.get(msg.sessionId) ?? []
+        this.queues.set(msg.sessionId, q.filter((x) => x.blockId !== msg.blockId))
+        this.removeBlock(msg.sessionId, msg.blockId)
         return
       }
       case 'approval.respond': {
@@ -607,11 +615,26 @@ export class CoreServer {
     }
   }
 
-  private async prompt(sessionId: string, text: string): Promise<void> {
+  private removeBlock(sessionId: string, blockId: string): void {
+    const blocks = this.store.getBlocks(sessionId).filter((b) => b.id !== blockId)
+    this.store.setBlocks(sessionId, blocks)
+    this.broadcast({ t: 'session.blocks', sessionId, blocks })
+  }
+
+  private async prompt(sessionId: string, text: string, queuedBlockId?: string): Promise<void> {
     const s = this.store.get(sessionId)
     if (!s) throw new Error('Session nicht gefunden')
-    if (this.running.has(sessionId)) throw new Error('Session ist bereits beschäftigt')
+    if (this.running.has(sessionId)) {
+      // Busy: park the message and show it greyed out until its turn comes.
+      const blockId = newId()
+      const q = this.queues.get(sessionId) ?? []
+      q.push({ blockId, text })
+      this.queues.set(sessionId, q)
+      this.upsertBlock(sessionId, { kind: 'user', id: blockId, ts: Date.now(), text, queued: true })
+      return
+    }
     this.running.add(sessionId)
+    if (queuedBlockId) this.removeBlock(sessionId, queuedBlockId)
     const userBlockId = newId()
     const snapshot = (await takeSnapshot(s.cwd, s.id, userBlockId)) ?? undefined
     this.upsertBlock(sessionId, {

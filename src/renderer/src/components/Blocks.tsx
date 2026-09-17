@@ -43,6 +43,19 @@ function UserBlock({ block, sessionId }: { block: Extract<Block, { kind: 'user' 
   const client = useStore((s) => s.client)
   const [confirm, setConfirm] = useState(false)
   const [restoreFiles, setRestoreFiles] = useState(true)
+  if (block.queued) {
+    return (
+      <div className="msg user queued">
+        <button className="icon tiny" title="Aus Warteschlange entfernen" onClick={() => client?.send({ t: 'queue.remove', sessionId, blockId: block.id })}>
+          <X size={13} />
+        </button>
+        <div className="bubble">
+          <span className="queued-label">In Warteschlange</span>
+          {block.text}
+        </div>
+      </div>
+    )
+  }
   return (
     <div className="msg user">
       <div className="user-actions">

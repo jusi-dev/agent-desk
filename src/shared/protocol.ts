@@ -72,6 +72,8 @@ export type Block =
       rewindTo?: string
       /** Git commit object capturing the working tree right before this message. */
       snapshot?: string
+      /** Waiting until the current turn finishes. */
+      queued?: boolean
     }
   | { kind: 'assistant'; id: string; ts: number; text: string; streaming?: boolean }
   | { kind: 'thinking'; id: string; ts: number; text: string; streaming?: boolean }
@@ -225,6 +227,7 @@ export type ClientMessage =
   | { t: 'models.list' }
   | { t: 'prompt'; sessionId: string; text: string }
   | { t: 'interrupt'; sessionId: string }
+  | { t: 'queue.remove'; sessionId: string; blockId: string }
   | { t: 'approval.respond'; sessionId: string; requestId: string; decision: ApprovalDecision }
   | { t: 'diff.get'; sessionId: string }
   | { t: 'term.open'; sessionId: string; cols: number; rows: number }
