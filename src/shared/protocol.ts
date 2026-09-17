@@ -21,6 +21,28 @@ export interface Session {
   createdAt: number
   updatedAt: number
   lastPreview?: string
+  /** User-defined group (like Claude Desktop's sidebar groups). */
+  groupId?: string
+  /** Set when the session was imported from the CLI's own history. */
+  imported?: boolean
+}
+
+export interface Group {
+  id: string
+  name: string
+  order: number
+  collapsed?: boolean
+}
+
+/** A session found in Claude Code's or Codex's own history, not yet imported. */
+export interface ImportCandidate {
+  provider: Provider
+  providerSessionId: string
+  title: string
+  cwd: string
+  updatedAt: number
+  messageCount: number
+  alreadyImported: boolean
 }
 
 export type Block =
@@ -106,6 +128,13 @@ export type ClientMessage =
   | { t: 'term.open'; sessionId: string; cols: number; rows: number }
   | { t: 'term.input'; sessionId: string; data: string }
   | { t: 'term.resize'; sessionId: string; cols: number; rows: number }
+  | { t: 'group.create'; name: string }
+  | { t: 'group.rename'; id: string; name: string }
+  | { t: 'group.delete'; id: string }
+  | { t: 'group.toggle'; id: string; collapsed: boolean }
+  | { t: 'session.move'; id: string; groupId: string | null }
+  | { t: 'import.scan' }
+  | { t: 'import.run'; items: { provider: Provider; providerSessionId: string }[]; groupId?: string | null }
   | { t: 'projects.list' }
   | { t: 'fs.list'; path: string }
   | { t: 'remote.info' }
@@ -113,8 +142,11 @@ export type ClientMessage =
 
 // ---- server -> client -------------------------------------------------------
 export type ServerMessage =
-  | { t: 'hello'; sessions: Session[]; version: string }
+  | { t: 'hello'; sessions: Session[]; groups: Group[]; version: string }
   | { t: 'sessions'; sessions: Session[] }
+  | { t: 'groups'; groups: Group[] }
+  | { t: 'import.candidates'; candidates: ImportCandidate[]; errors: string[] }
+  | { t: 'import.done'; imported: number; errors: string[] }
   | { t: 'session.update'; session: Session }
   | { t: 'session.removed'; id: string }
   | { t: 'session.created'; req: string; session?: Session; error?: string }

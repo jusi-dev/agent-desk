@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Block, DiffFile, ProviderStatus, RemoteInfo, ServerMessage, Session } from '@shared/protocol'
+import type { Block, DiffFile, Group, ImportCandidate, ProviderStatus, RemoteInfo, ServerMessage, Session } from '@shared/protocol'
 import type { Client } from './ws'
 
 export type Tab = 'chat' | 'diff' | 'terminal'
@@ -10,6 +10,10 @@ interface State {
   isDesktop: boolean
   version: string
   sessions: Session[]
+  groups: Group[]
+  importCandidates: ImportCandidate[] | null
+  importErrors: string[]
+  importResult: { imported: number; errors: string[] } | null
   activeId: string | null
   blocks: Record<string, Block[]>
   diffs: Record<string, { files: DiffFile[]; error?: string; loadedAt: number }>
@@ -19,7 +23,7 @@ interface State {
   providers: ProviderStatus[]
   projects: { recent: string[]; home: string }
   fsList: { path: string; dirs: string[]; isGitRepo: boolean; error?: string } | null
-  dialog: 'none' | 'new' | 'remote'
+  dialog: 'none' | 'new' | 'remote' | 'import'
   lastError: string | null
 
   setClient(c: Client, isDesktop: boolean): void
@@ -38,6 +42,10 @@ export const useStore = create<State>((set, get) => ({
   isDesktop: false,
   version: '',
   sessions: [],
+  groups: [],
+  importCandidates: null,
+  importErrors: [],
+  importResult: null,
   activeId: localStorage.getItem('agentDesk.active'),
   blocks: {},
   diffs: {},
@@ -60,14 +68,14 @@ export const useStore = create<State>((set, get) => ({
   },
   setTab: (tab) => set({ tab }),
   setSidebar: (sidebarOpen) => set({ sidebarOpen }),
-  setDialog: (dialog) => set({ dialog }),
+  setDialog: (dialog) => set({ dialog, importResult: null, importCandidates: dialog === 'import' ? null : get().importCandidates }),
   clearError: () => set({ lastError: null }),
 
   handle: (msg) => {
     const s = get()
     switch (msg.t) {
       case 'hello': {
-        set({ sessions: msg.sessions, version: msg.version })
+        set({ sessions: msg.sessions, groups: msg.groups, version: msg.version })
         const active = s.activeId && msg.sessions.some((x) => x.id === s.activeId) ? s.activeId : msg.sessions[0]?.id ?? null
         set({ activeId: active, blocks: {} })
         if (active) s.client?.send({ t: 'session.open', id: active })
@@ -75,6 +83,15 @@ export const useStore = create<State>((set, get) => ({
       }
       case 'sessions':
         set({ sessions: msg.sessions })
+        break
+      case 'groups':
+        set({ groups: msg.groups })
+        break
+      case 'import.candidates':
+        set({ importCandidates: msg.candidates, importErrors: msg.errors })
+        break
+      case 'import.done':
+        set({ importResult: { imported: msg.imported, errors: msg.errors }, importCandidates: null })
         break
       case 'session.update':
         set({ sessions: s.sessions.map((x) => (x.id === msg.session.id ? msg.session : x)) })

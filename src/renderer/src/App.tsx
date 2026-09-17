@@ -6,6 +6,9 @@ import { SessionView } from './components/SessionView'
 import { NewSessionDialog } from './components/NewSessionDialog'
 import { RemoteDialog } from './components/RemoteDialog'
 import { TokenPrompt } from './components/TokenPrompt'
+import { ImportDialog } from './components/ImportDialog'
+import { AppMark } from './components/icons'
+import { Plus } from 'lucide-react'
 
 export function App() {
   const { client, connection, activeId, sessions, dialog, lastError, clearError, sidebarOpen, setSidebar } = useStore()
@@ -47,17 +50,18 @@ export function App() {
           <SessionView key={active.id} session={active} />
         ) : (
           <div className="empty">
-            <div className="empty-logo">◆</div>
+            <AppMark size={48} />
             <h2>Agent Desk</h2>
             <p>Claude Code und Codex in einer Oberfläche. Starte eine neue Session, um loszulegen.</p>
-            <button className="primary" onClick={() => useStore.getState().setDialog('new')}>
-              Neue Session
+            <button className="primary with-icon" onClick={() => useStore.getState().setDialog('new')}>
+              <Plus size={15} /> Neue Session
             </button>
           </div>
         )}
       </main>
       {dialog === 'new' && <NewSessionDialog />}
       {dialog === 'remote' && <RemoteDialog />}
+      {dialog === 'import' && <ImportDialog />}
     </div>
   )
 }

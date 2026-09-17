@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { GitBranch, Menu, Trash2 } from 'lucide-react'
+import { ProviderBadge } from './icons'
 import type { Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
 import { ChatView } from './ChatView'
@@ -22,9 +24,9 @@ export function SessionView({ session }: { session: Session }) {
     <div className="session">
       <header className="session-head">
         <button className="icon" onClick={() => setSidebar(!sidebarOpen)} title="Sidebar">
-          ☰
+          <Menu size={17} />
         </button>
-        <span className={`badge ${session.provider}`}>{session.provider === 'claude' ? 'Claude' : 'Codex'}</span>
+        <ProviderBadge provider={session.provider} size={24} />
         {editing ? (
           <input
             className="input title-input"
@@ -40,7 +42,13 @@ export function SessionView({ session }: { session: Session }) {
           </h1>
         )}
         <span className="dim path" title={session.cwd}>
-          {session.worktree ? `⎇ ${session.worktree.branch}` : session.cwd.replace(/^\/Users\/[^/]+/, '~')}
+          {session.worktree ? (
+            <>
+              <GitBranch size={12} /> {session.worktree.branch}
+            </>
+          ) : (
+            session.cwd.replace(/^\/Users\/[^/]+/, '~')
+          )}
         </span>
         <span className={`status ${session.status}`}>{statusLabel(session.status)}</span>
         <nav className="tabs">
@@ -50,8 +58,8 @@ export function SessionView({ session }: { session: Session }) {
             </button>
           ))}
         </nav>
-        <button className="icon danger" title="Session löschen" onClick={() => setConfirmDelete(true)}>
-          🗑
+        <button className="icon" title="Session löschen" onClick={() => setConfirmDelete(true)}>
+          <Trash2 size={16} />
         </button>
       </header>
       {confirmDelete && (

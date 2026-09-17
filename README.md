@@ -61,6 +61,19 @@ Beide Agenten laufen mit ihrem Standard-Sicherheitsmodus:
 - Codex: `approvalPolicy: on-request`, `sandbox: workspace-write`; Befehls- und Dateiänderungs-
   Anfragen erscheinen als Genehmigungskarte.
 
+## Gruppen
+
+Sessions lassen sich wie in Claude Desktop in eigene Gruppen einordnen: Gruppe über das Ordner-Symbol
+in der Sidebar anlegen, Sessions per Drag & Drop oder über das Kontextmenü (Rechtsklick / „…“)
+verschieben. Gruppen liegen in `data/groups.json`.
+
+## Import bestehender Sessions
+
+Über das Download-Symbol in der Sidebar werden die Verläufe von Claude Code (`~/.claude/projects/*/*.jsonl`)
+und Codex (`thread/list` des App-Servers) aufgelistet und können in Agent Desk übernommen werden.
+Importierte Sessions behalten ihre Provider-ID und werden beim nächsten Prompt fortgesetzt
+(Claude `resume`, Codex `thread/resume`).
+
 ## Worktrees
 
 Mit aktivierter Option legt jede Session einen Branch `agent-desk/<slug>` und einen Worktree unter

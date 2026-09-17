@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { RefreshCw } from 'lucide-react'
 import type { Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
 
@@ -20,7 +21,7 @@ export function DiffView({ session }: { session: Session }) {
         <div className="diff-toolbar">
           <span className="dim small">{files.length} Datei(en)</span>
           <button className="ghost small" onClick={() => client?.send({ t: 'diff.get', sessionId: session.id })}>
-            ↻
+            <RefreshCw size={13} />
           </button>
         </div>
         {d?.error && <div className="sys error">{d.error}</div>}

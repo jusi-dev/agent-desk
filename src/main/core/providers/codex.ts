@@ -3,14 +3,14 @@ import { createInterface } from 'node:readline'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { Block, ProviderStatus, Session } from '@shared/protocol'
+import type { Block, ImportCandidate, ProviderStatus, Session } from '@shared/protocol'
 import { type AgentProvider, type SessionSink, newId } from './types'
 import { findBin } from '../env'
 
 // Minimal hand-written subset of the Codex app-server v2 protocol
 // (generated with `codex app-server generate-ts`, codex-cli 0.154).
 type ThreadItem =
-  | { type: 'userMessage'; id: string }
+  | { type: 'userMessage'; id: string; content: { type: string; text?: string }[] }
   | { type: 'agentMessage'; id: string; text: string; phase: string | null }
   | { type: 'reasoning'; id: string; summary: string[]; content: string[] }
   | { type: 'plan'; id: string; text: string }
@@ -461,6 +461,61 @@ export class CodexProvider implements AgentProvider {
       return
     }
     await done
+  }
+
+  // ----------------------------------------------------------- history
+  /** Threads recorded by Codex itself (CLI, VS Code, desktop app). */
+  async listThreads(importedIds: Set<string>): Promise<ImportCandidate[]> {
+    await this.ensureServer()
+    const out: ImportCandidate[] = []
+    let cursor: string | null = null
+    for (let page = 0; page < 20; page++) {
+      const r: { data: Array<{ id: string; name: string | null; preview: string; cwd: string; updatedAt: number; createdAt: number }>; nextCursor: string | null } =
+        await this.request('thread/list', { limit: 100, cursor, useStateDbOnly: true })
+      for (const t of r.data) {
+        out.push({
+          provider: 'codex',
+          providerSessionId: t.id,
+          title: t.name || t.preview.slice(0, 80) || t.id.slice(0, 8),
+          cwd: t.cwd,
+          updatedAt: (t.updatedAt || t.createdAt) * 1000,
+          messageCount: 0,
+          alreadyImported: importedIds.has(t.id)
+        })
+      }
+      cursor = r.nextCursor
+      if (!cursor) break
+    }
+    return out
+  }
+
+  /** Full transcript of a Codex thread converted to blocks. */
+  async readThread(threadId: string): Promise<{ blocks: Block[]; cwd: string; title: string; model?: string }> {
+    await this.ensureServer()
+    const r: { thread: { cwd: string; name: string | null; preview: string; model: string | null; turns: Array<{ items: ThreadItem[]; startedAt: number | null }> } } =
+      await this.request('thread/read', { threadId, includeTurns: true })
+    const blocks: Block[] = []
+    for (const turn of r.thread.turns) {
+      const ts = (turn.startedAt ?? 0) * 1000 || Date.now()
+      for (const item of turn.items) {
+        if (item.type === 'userMessage') {
+          const i = item as Extract<ThreadItem, { type: 'userMessage' }>
+          const text = i.content.map((c) => c.text ?? '').join('\n')
+          if (text.trim()) blocks.push({ kind: 'user', id: i.id, ts, text })
+        } else if (item.type === 'agentMessage') {
+          const i = item as Extract<ThreadItem, { type: 'agentMessage' }>
+          if (i.text.trim()) blocks.push({ kind: 'assistant', id: i.id, ts, text: i.text })
+        } else if (item.type === 'reasoning') {
+          const i = item as Extract<ThreadItem, { type: 'reasoning' }>
+          const text = [...i.summary, ...i.content].join('\n')
+          if (text.trim()) blocks.push({ kind: 'thinking', id: i.id, ts, text })
+        } else {
+          const b = this.toolBlockFromItem(item, ts)
+          if (b) blocks.push(b)
+        }
+      }
+    }
+    return { blocks, cwd: r.thread.cwd, title: r.thread.name || r.thread.preview.slice(0, 80), model: r.thread.model ?? undefined }
   }
 
   async interrupt(sessionId: string): Promise<void> {

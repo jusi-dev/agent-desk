@@ -1,54 +1,202 @@
+import { useState, type DragEvent } from 'react'
+import { ChevronDown, ChevronRight, Download, FolderPlus, MoreHorizontal, Pencil, Plus, Smartphone, Trash2, X } from 'lucide-react'
 import { useStore } from '../lib/store'
-import type { Session } from '@shared/protocol'
-
-function StatusDot({ s }: { s: Session['status'] }) {
-  return <span className={`dot ${s}`} title={s} />
-}
+import type { Group, Session } from '@shared/protocol'
+import { ProviderBadge } from './icons'
 
 export function Sidebar() {
-  const { sessions, activeId, select, setDialog, isDesktop, version, connection } = useStore()
+  const { sessions, groups, activeId, select, setDialog, isDesktop, version, connection, client } = useStore()
+  const [dragOver, setDragOver] = useState<string | null>(null)
+  const [menuFor, setMenuFor] = useState<string | null>(null)
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [newGroup, setNewGroup] = useState<string | null>(null)
 
-  const groups = new Map<string, Session[]>()
-  for (const s of sessions) {
-    const key = s.projectPath
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key)!.push(s)
+  const createGroup = () => {
+    if (newGroup?.trim()) client?.send({ t: 'group.create', name: newGroup })
+    setNewGroup(null)
   }
 
+  const grouped = new Map<string, Session[]>()
+  const ungrouped: Session[] = []
+  for (const s of sessions) {
+    if (s.groupId && groups.some((g) => g.id === s.groupId)) {
+      if (!grouped.has(s.groupId)) grouped.set(s.groupId, [])
+      grouped.get(s.groupId)!.push(s)
+    } else ungrouped.push(s)
+  }
+  const byProject = new Map<string, Session[]>()
+  for (const s of ungrouped) {
+    if (!byProject.has(s.projectPath)) byProject.set(s.projectPath, [])
+    byProject.get(s.projectPath)!.push(s)
+  }
+
+  const onDrop = (groupId: string | null) => (e: DragEvent) => {
+    e.preventDefault()
+    const id = e.dataTransfer.getData('text/session')
+    if (id) client?.send({ t: 'session.move', id, groupId })
+    setDragOver(null)
+  }
+  const dropProps = (key: string, groupId: string | null) => ({
+    onDragOver: (e: DragEvent) => {
+      e.preventDefault()
+      if (dragOver !== key) setDragOver(key)
+    },
+    onDragLeave: () => setDragOver(null),
+    onDrop: onDrop(groupId)
+  })
+
+  const startRename = (g: Group) => {
+    setRenaming(g.id)
+    setRenameValue(g.name)
+    setMenuFor(null)
+  }
+  const commitRename = () => {
+    if (renaming) client?.send({ t: 'group.rename', id: renaming, name: renameValue })
+    setRenaming(null)
+  }
+
+  const renderSession = (s: Session) => (
+    <div
+      key={s.id}
+      className={`session-item ${s.id === activeId ? 'active' : ''}`}
+      draggable
+      onDragStart={(e) => e.dataTransfer.setData('text/session', s.id)}
+      onClick={() => select(s.id)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        setMenuFor(menuFor === s.id ? null : s.id)
+      }}
+    >
+      <ProviderBadge provider={s.provider} />
+      <span className="session-title">
+        <span className="t">{s.title}</span>
+        <span className="p">{s.worktree ? s.worktree.branch : s.lastPreview ?? ''}</span>
+      </span>
+      <span className={`dot ${s.status}`} />
+      <button
+        className="icon tiny menu-btn"
+        onClick={(e) => {
+          e.stopPropagation()
+          setMenuFor(menuFor === s.id ? null : s.id)
+        }}
+      >
+        <MoreHorizontal size={14} />
+      </button>
+      {menuFor === s.id && (
+        <div className="menu" onClick={(e) => e.stopPropagation()}>
+          <div className="menu-title">Verschieben nach</div>
+          {groups.map((g) => (
+            <button key={g.id} disabled={g.id === s.groupId} onClick={() => (client?.send({ t: 'session.move', id: s.id, groupId: g.id }), setMenuFor(null))}>
+              {g.name}
+            </button>
+          ))}
+          <button disabled={!s.groupId} onClick={() => (client?.send({ t: 'session.move', id: s.id, groupId: null }), setMenuFor(null))}>
+            Keine Gruppe
+          </button>
+          <button
+            onClick={() => {
+              setNewGroup('')
+              setMenuFor(null)
+            }}
+          >
+            <FolderPlus size={13} /> Neue Gruppe…
+          </button>
+        </div>
+      )}
+    </div>
+  )
+
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" onClick={() => menuFor && setMenuFor(null)}>
       <div className="sidebar-head">
         {isDesktop && <div className="traffic-space" />}
-        <button className="primary block" onClick={() => setDialog('new')}>
-          + Neue Session
+        <button className="primary block with-icon" onClick={() => setDialog('new')}>
+          <Plus size={15} /> Neue Session
         </button>
       </div>
       <div className="sidebar-list">
-        {[...groups.entries()].map(([project, list]) => (
-          <div key={project} className="group">
-            <div className="group-title" title={project}>
-              {project.split('/').pop()}
-            </div>
-            {list.map((s) => (
-              <button key={s.id} className={`session-item ${s.id === activeId ? 'active' : ''}`} onClick={() => select(s.id)}>
-                <span className={`badge ${s.provider}`}>{s.provider === 'claude' ? 'C' : 'X'}</span>
-                <span className="session-title">
-                  <span className="t">{s.title}</span>
-                  <span className="p">{s.worktree ? s.worktree.branch : s.lastPreview ?? ''}</span>
-                </span>
-                <StatusDot s={s.status} />
-              </button>
-            ))}
+        {newGroup !== null && (
+          <div className="new-group">
+            <FolderPlus size={14} />
+            <input
+              className="input inline grow"
+              placeholder="Name der Gruppe"
+              value={newGroup}
+              autoFocus
+              onChange={(e) => setNewGroup(e.target.value)}
+              onKeyDown={(e) => (e.key === 'Enter' ? createGroup() : e.key === 'Escape' ? setNewGroup(null) : null)}
+            />
+            <button className="primary small" onClick={createGroup} disabled={!newGroup.trim()}>
+              OK
+            </button>
+            <button className="icon tiny" onClick={() => setNewGroup(null)}>
+              <X size={13} />
+            </button>
           </div>
-        ))}
-        {sessions.length === 0 && <div className="dim pad">Noch keine Sessions.</div>}
+        )}
+        {groups.map((g) => {
+          const list = grouped.get(g.id) ?? []
+          return (
+            <div key={g.id} className={`group ${dragOver === g.id ? 'drag-over' : ''}`} {...dropProps(g.id, g.id)}>
+              <div className="group-head">
+                <button className="group-toggle" onClick={() => client?.send({ t: 'group.toggle', id: g.id, collapsed: !g.collapsed })}>
+                  {g.collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                  {renaming === g.id ? (
+                    <input
+                      className="input inline"
+                      value={renameValue}
+                      autoFocus
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setRenameValue(e.target.value)}
+                      onBlur={commitRename}
+                      onKeyDown={(e) => (e.key === 'Enter' ? commitRename() : e.key === 'Escape' ? setRenaming(null) : null)}
+                    />
+                  ) : (
+                    <span className="group-name">{g.name}</span>
+                  )}
+                  <span className="count">{list.length}</span>
+                </button>
+                <button className="icon tiny" title="Umbenennen" onClick={() => startRename(g)}>
+                  <Pencil size={12} />
+                </button>
+                <button
+                  className="icon tiny"
+                  title="Gruppe löschen (Sessions bleiben erhalten)"
+                  onClick={() => window.confirm(`Gruppe „${g.name}“ löschen? Die Sessions bleiben erhalten.`) && client?.send({ t: 'group.delete', id: g.id })}
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+              {!g.collapsed && list.map(renderSession)}
+              {!g.collapsed && list.length === 0 && <div className="dim small pad-s">Sessions hierher ziehen</div>}
+            </div>
+          )
+        })}
+        <div className={`ungrouped ${dragOver === '__none__' ? 'drag-over' : ''}`} {...dropProps('__none__', null)}>
+          {[...byProject.entries()].map(([project, list]) => (
+            <div key={project} className="group">
+              <div className="group-title" title={project}>
+                {project.split('/').pop()}
+              </div>
+              {list.map(renderSession)}
+            </div>
+          ))}
+          {sessions.length === 0 && <div className="dim pad">Noch keine Sessions.</div>}
+        </div>
       </div>
       <div className="sidebar-foot">
-        <button className="ghost" onClick={() => setDialog('remote')}>
-          📱 Remote
+        <button className="ghost with-icon" title="Neue Gruppe" onClick={() => setNewGroup('')}>
+          <FolderPlus size={15} />
         </button>
-        <span className="dim small">
-          {connection === 'open' ? '● ' : '○ '}v{version || '…'}
+        <button className="ghost with-icon" title="Sessions importieren" onClick={() => setDialog('import')}>
+          <Download size={15} />
+        </button>
+        <button className="ghost with-icon" title="Vom Handy steuern" onClick={() => setDialog('remote')}>
+          <Smartphone size={15} />
+        </button>
+        <span className="dim small grow right">
+          <span className={`conn ${connection}`} /> v{version || '…'}
         </span>
       </div>
     </aside>

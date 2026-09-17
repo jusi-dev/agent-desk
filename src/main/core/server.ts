@@ -9,6 +9,7 @@ import type {
   Block,
   ClientMessage,
   CreateSessionInput,
+  ImportCandidate,
   Provider,
   RemoteInfo,
   ServerMessage,
@@ -22,6 +23,7 @@ import type { AgentProvider, SessionSink } from './providers/types'
 import { newId } from './providers/types'
 import { ClaudeProvider } from './providers/claude'
 import { CodexProvider } from './providers/codex'
+import { loadClaudeSession, scanClaudeSessions } from './import/claude'
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -52,6 +54,8 @@ export class CoreServer {
   private clients = new Set<WebSocket>()
   private store = new SessionStore()
   private providers: Record<Provider, AgentProvider>
+  private claude = new ClaudeProvider()
+  private codex = new CodexProvider()
   private terms: TerminalManager
   private approvals = new Map<string, PendingApproval>() // requestId -> pending
   private running = new Set<string>()
@@ -62,7 +66,7 @@ export class CoreServer {
     version: string
   ) {
     this.version = version
-    this.providers = { claude: new ClaudeProvider(), codex: new CodexProvider() }
+    this.providers = { claude: this.claude, codex: this.codex }
     this.terms = new TerminalManager(
       (sessionId, data) => this.broadcast({ t: 'term.data', sessionId, data }),
       (sessionId) => this.broadcast({ t: 'term.exit', sessionId })
@@ -139,7 +143,7 @@ export class CoreServer {
       }
       this.handle(ws, msg).catch((e) => this.send(ws, { t: 'error', message: (e as Error).message }))
     })
-    this.send(ws, { t: 'hello', sessions: this.store.list(), version: this.version })
+    this.send(ws, { t: 'hello', sessions: this.store.list(), groups: this.store.listGroups(), version: this.version })
   }
 
   private send(ws: WebSocket, msg: ServerMessage): void {
@@ -154,7 +158,7 @@ export class CoreServer {
   private async handle(ws: WebSocket, msg: ClientMessage): Promise<void> {
     switch (msg.t) {
       case 'hello':
-        this.send(ws, { t: 'hello', sessions: this.store.list(), version: this.version })
+        this.send(ws, { t: 'hello', sessions: this.store.list(), groups: this.store.listGroups(), version: this.version })
         return
       case 'session.create': {
         try {
@@ -221,6 +225,60 @@ export class CoreServer {
       case 'term.resize':
         this.terms.resize(msg.sessionId, msg.cols, msg.rows)
         return
+      case 'group.create': {
+        const groups = this.store.listGroups()
+        groups.push({ id: newId(), name: msg.name.trim() || 'Gruppe', order: groups.length })
+        this.store.setGroups(groups)
+        this.broadcast({ t: 'groups', groups: this.store.listGroups() })
+        return
+      }
+      case 'group.rename':
+      case 'group.toggle': {
+        const groups = this.store.listGroups().map((g) =>
+          g.id !== msg.id ? g : msg.t === 'group.rename' ? { ...g, name: msg.name.trim() || g.name } : { ...g, collapsed: msg.collapsed }
+        )
+        this.store.setGroups(groups)
+        this.broadcast({ t: 'groups', groups })
+        return
+      }
+      case 'group.delete': {
+        this.store.setGroups(this.store.listGroups().filter((g) => g.id !== msg.id))
+        for (const s of this.store.list()) if (s.groupId === msg.id) this.patchSession(s.id, { groupId: undefined })
+        this.broadcast({ t: 'groups', groups: this.store.listGroups() })
+        return
+      }
+      case 'session.move':
+        this.patchSession(msg.id, { groupId: msg.groupId ?? undefined })
+        return
+      case 'import.scan': {
+        const imported = new Set(this.store.list().map((s) => s.providerSessionId).filter((x): x is string => !!x))
+        const claude = scanClaudeSessions(imported)
+        const errors = [...claude.errors]
+        let codex: ImportCandidate[] = []
+        try {
+          codex = await this.codex.listThreads(imported)
+        } catch (e) {
+          errors.push(`Codex: ${(e as Error).message}`)
+        }
+        const candidates = [...claude.candidates, ...codex].sort((a, b) => b.updatedAt - a.updatedAt)
+        this.send(ws, { t: 'import.candidates', candidates, errors })
+        return
+      }
+      case 'import.run': {
+        let imported = 0
+        const errors: string[] = []
+        for (const item of msg.items) {
+          try {
+            await this.importSession(item.provider, item.providerSessionId, msg.groupId ?? undefined)
+            imported++
+          } catch (e) {
+            errors.push(`${item.provider} ${item.providerSessionId.slice(0, 8)}: ${(e as Error).message}`)
+          }
+        }
+        this.broadcast({ t: 'sessions', sessions: this.store.list() })
+        this.send(ws, { t: 'import.done', imported, errors })
+        return
+      }
       case 'projects.list':
         this.send(ws, { t: 'projects', recent: loadConfig().recentProjects.filter((p) => existsSync(p)), home: homedir() })
         return
@@ -296,6 +354,35 @@ export class CoreServer {
     this.store.setBlocks(session.id, [])
     this.broadcast({ t: 'sessions', sessions: this.store.list() })
     return session
+  }
+
+  /** Bring a session from the CLI's own history into Agent Desk; later prompts resume it. */
+  private async importSession(provider: Provider, providerSessionId: string, groupId?: string): Promise<void> {
+    if (this.store.list().some((s) => s.providerSessionId === providerSessionId)) return
+    const data = provider === 'claude' ? loadClaudeSession(providerSessionId) : await this.codex.readThread(providerSessionId)
+    if (!data) throw new Error('Transcript nicht gefunden')
+    const cwd = data.cwd && existsSync(data.cwd) ? data.cwd : homedir()
+    const now = Date.now()
+    const last = data.blocks[data.blocks.length - 1]
+    const firstUser = data.blocks.find((b) => b.kind === 'user')
+    const session: Session = {
+      id: newId(),
+      title: data.title || (firstUser && firstUser.kind === 'user' ? firstUser.text.slice(0, 60) : providerSessionId.slice(0, 8)),
+      provider,
+      projectPath: cwd,
+      cwd,
+      providerSessionId,
+      model: data.model,
+      status: 'idle',
+      createdAt: data.blocks[0]?.ts ?? now,
+      updatedAt: last?.ts ?? now,
+      lastPreview: firstUser && firstUser.kind === 'user' ? firstUser.text.slice(0, 80) : undefined,
+      groupId,
+      imported: true
+    }
+    if (existsSync(cwd)) rememberProject(cwd)
+    this.store.upsert(session)
+    this.store.setBlocks(session.id, data.blocks)
   }
 
   private async deleteSession(id: string, removeWt: boolean): Promise<void> {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ArrowUp, Square } from 'lucide-react'
 import type { Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
 import { BlockView } from './Blocks'
@@ -59,11 +60,11 @@ export function ChatView({ session }: { session: Session }) {
         />
         {busy ? (
           <button className="stop" onClick={() => client?.send({ t: 'interrupt', sessionId: session.id })} title="Stop">
-            ■
+            <Square size={14} fill="currentColor" />
           </button>
         ) : (
           <button className="primary send" onClick={send} disabled={!text.trim()} title="Senden (Enter)">
-            ↑
+            <ArrowUp size={17} />
           </button>
         )}
       </div>

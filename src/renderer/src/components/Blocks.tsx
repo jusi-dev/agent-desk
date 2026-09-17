@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
+import { Bot, Check, ChevronDown, ChevronRight, FileText, Globe, ListChecks, Pencil, Search, ShieldAlert, Terminal, Wrench, X } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Block } from '@shared/protocol'
@@ -47,7 +48,7 @@ function Collapsible({ label, body, muted, streaming }: { label: string; body: s
   return (
     <div className={`collapsible ${muted ? 'muted' : ''}`}>
       <button className="collapsible-head" onClick={() => setOpen(!open)}>
-        <span className="chev">{open ? '▾' : '▸'}</span> {label}
+        <span className="chev">{open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span> {label}
         {streaming && <span className="cursor" />}
       </button>
       {open && <pre className="collapsible-body">{body}</pre>}
@@ -55,19 +56,19 @@ function Collapsible({ label, body, muted, streaming }: { label: string; body: s
   )
 }
 
-const ICONS: Record<string, string> = {
-  Bash: '$',
-  Read: '📄',
-  Write: '✎',
-  Edit: '✎',
-  MultiEdit: '✎',
-  Glob: '🔍',
-  Grep: '🔍',
-  WebFetch: '🌐',
-  WebSearch: '🌐',
-  Agent: '🤖',
-  Task: '🤖',
-  Plan: '📋'
+const ICONS: Record<string, ReactNode> = {
+  Bash: <Terminal size={14} />,
+  Read: <FileText size={14} />,
+  Write: <Pencil size={14} />,
+  Edit: <Pencil size={14} />,
+  MultiEdit: <Pencil size={14} />,
+  Glob: <Search size={14} />,
+  Grep: <Search size={14} />,
+  WebFetch: <Globe size={14} />,
+  WebSearch: <Globe size={14} />,
+  Agent: <Bot size={14} />,
+  Task: <Bot size={14} />,
+  Plan: <ListChecks size={14} />
 }
 
 function ToolBlock({ block }: { block: Extract<Block, { kind: 'tool' }> }) {
@@ -75,10 +76,12 @@ function ToolBlock({ block }: { block: Extract<Block, { kind: 'tool' }> }) {
   return (
     <div className={`tool ${block.status}`}>
       <button className="tool-head" onClick={() => setOpen(!open)}>
-        <span className="tool-icon">{ICONS[block.name] ?? '⚙'}</span>
+        <span className="tool-icon">{ICONS[block.name] ?? <Wrench size={14} />}</span>
         <span className="tool-name">{block.name}</span>
         <span className="tool-title">{block.title}</span>
-        <span className={`tool-status ${block.status}`}>{block.status === 'running' ? '…' : block.status === 'error' ? '✕' : '✓'}</span>
+        <span className={`tool-status ${block.status}`}>
+          {block.status === 'running' ? <span className="spinner" /> : block.status === 'error' ? <X size={13} /> : <Check size={13} />}
+        </span>
       </button>
       {open && (
         <div className="tool-body">
@@ -98,7 +101,9 @@ function ApprovalBlock({ block, sessionId }: { block: Extract<Block, { kind: 'ap
     block.status === 'allowed' ? 'Erlaubt' : block.status === 'allowed_session' ? 'Für diese Session erlaubt' : block.status === 'denied' ? 'Abgelehnt' : block.status === 'cancelled' ? 'Abgebrochen' : null
   return (
     <div className={`approval ${block.status}`}>
-      <div className="approval-title">🔐 {block.title}</div>
+      <div className="approval-title">
+        <ShieldAlert size={15} /> {block.title}
+      </div>
       <pre className="approval-detail">{block.detail}</pre>
       {block.status === 'pending' ? (
         <div className="approval-actions">

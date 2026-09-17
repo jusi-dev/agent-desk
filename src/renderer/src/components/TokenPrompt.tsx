@@ -1,11 +1,12 @@
 import { useState } from 'react'
+import { AppMark } from './icons'
 
 /** Shown on a remote browser that has no token yet (URL opened without #token=). */
 export function TokenPrompt() {
   const [token, setToken] = useState('')
   return (
     <div className="empty">
-      <div className="empty-logo">◆</div>
+      <AppMark size={48} />
       <h2>Agent Desk verbinden</h2>
       <p>Scanne den QR-Code in der Mac-App (Menü „Remote“) oder gib das Zugriffs-Token ein.</p>
       <form
