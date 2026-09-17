@@ -10,6 +10,8 @@ export interface SessionSink {
   askApproval(req: { requestId: string; title: string; detail: string; canAllowSession: boolean }): Promise<ApprovalDecision>
   /** Attach the provider's rewind marker to the user message of the current turn. */
   markTurn(rewindTo: string): void
+  /** Ask the user structured questions (AskUserQuestion). Resolves with question → chosen label(s). */
+  askQuestion(req: { requestId: string; questions: Extract<Block, { kind: 'question' }>['questions'] }): Promise<Record<string, string> | null>
 }
 
 export interface AgentProvider {
@@ -24,6 +26,8 @@ export interface AgentProvider {
   rewind(session: Session, rewindTo: string | undefined, droppedUserTurns: number): Promise<boolean>
   /** Release any resources tied to a session (thread handles, abort controllers). */
   dispose(sessionId: string): void
+  /** Stop a background task started by the agent. */
+  stopTask(sessionId: string, taskId: string): Promise<void>
   shutdown(): Promise<void>
 }
 

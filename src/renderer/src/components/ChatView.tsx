@@ -8,15 +8,11 @@ import { ComposerBar } from './ComposerBar'
 export function ChatView({ session }: { session: Session }) {
   const { client, blocks, drafts, setDraft } = useStore()
   const list = blocks[session.id]
-  const [text, setText] = useState(drafts[session.id] ?? '')
+  // Drafts live in the store (and localStorage) so switching sessions keeps unsent text.
+  const text = drafts[session.id] ?? ''
+  const setText = (v: string) => setDraft(session.id, v)
   const [limit, setLimit] = useState(120)
-  const draft = drafts[session.id]
-  useEffect(() => {
-    if (draft !== undefined) {
-      setText(draft)
-      setDraft(session.id, undefined as unknown as string)
-    }
-  }, [draft, session.id, setDraft])
+  const [height, setHeight] = useState<number>(() => Number(localStorage.getItem('agentDesk.composerH')) || 96)
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
 
@@ -63,9 +59,16 @@ export function ChatView({ session }: { session: Session }) {
       <div className="composer">
         <textarea
           value={text}
+          style={{ height }}
+          onMouseUp={(e) => {
+            const h = (e.target as HTMLTextAreaElement).offsetHeight
+            if (h !== height) {
+              setHeight(h)
+              localStorage.setItem('agentDesk.composerH', String(h))
+            }
+          }}
           onChange={(e) => setText(e.target.value)}
           placeholder={busy ? 'Nachricht in die Warteschlange stellen…' : 'Was soll der Agent tun?'}
-          rows={Math.min(8, Math.max(1, text.split('\n').length))}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()

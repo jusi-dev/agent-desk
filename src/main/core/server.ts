@@ -75,6 +75,7 @@ export class CoreServer {
   private codex = new CodexProvider()
   private terms: TerminalManager
   private approvals = new Map<string, PendingApproval>() // requestId -> pending
+  private questions = new Map<string, { resolve: (a: Record<string, string> | null) => void; blockId: string }>()
   private running = new Set<string>()
   /** Prompts sent while a turn is active, run in order afterwards. */
   private queues = new Map<string, { blockId: string; text: string }[]>()
@@ -210,6 +211,9 @@ export class CoreServer {
         if (msg.effort !== undefined) patch.effort = msg.effort || undefined
         if (msg.permissionMode !== undefined) patch.permissionMode = msg.permissionMode || undefined
         this.patchSession(msg.id, patch)
+        // Settings apply on the next prompt: end an idle provider process so it restarts with them.
+        const s = this.store.get(msg.id)
+        if (s && !this.running.has(s.id)) this.providers[s.provider].dispose(s.id)
         return
       }
       case 'session.fork': {
@@ -257,6 +261,7 @@ export class CoreServer {
           this.patchSession(s.id, { context: undefined })
           this.send(ws, { t: 'session.rewound', sessionId: s.id, text: target.text })
         } catch (e) {
+          this.upsertBlock(s.id, { kind: 'system', id: newId(), ts: Date.now(), level: 'error', text: `Zurückspringen fehlgeschlagen: ${(e as Error).message}` })
           this.send(ws, { t: 'session.rewound', sessionId: s.id, text: '', error: (e as Error).message })
         }
         return
@@ -294,6 +299,20 @@ export class CoreServer {
       case 'interrupt': {
         const s = this.store.get(msg.sessionId)
         if (s) await this.providers[s.provider].interrupt(s.id)
+        return
+      }
+      case 'question.answer': {
+        const q = this.questions.get(msg.requestId)
+        if (!q) return
+        this.questions.delete(msg.requestId)
+        const b = this.store.getBlocks(msg.sessionId).find((x) => x.id === q.blockId)
+        if (b && b.kind === 'question') this.upsertBlock(msg.sessionId, { ...b, answers: msg.answers, status: 'answered' })
+        q.resolve(msg.answers)
+        return
+      }
+      case 'task.stop': {
+        const s = this.store.get(msg.sessionId)
+        if (s) await this.providers[s.provider].stopTask(s.id, msg.taskId)
         return
       }
       case 'queue.remove': {
@@ -563,6 +582,12 @@ export class CoreServer {
     if (!s) return
     this.providers[s.provider].dispose(id)
     this.terms.kill(id)
+    for (const [rid, q] of this.questions) {
+      if (this.store.getBlocks(id).some((b) => b.id === q.blockId)) {
+        q.resolve(null)
+        this.questions.delete(rid)
+      }
+    }
     for (const [rid, p] of this.approvals) {
       if (this.store.getBlocks(id).some((b) => b.id === p.blockId)) {
         p.resolve('deny')
@@ -590,6 +615,14 @@ export class CoreServer {
       patch: (patch) => {
         this.patchSession(sessionId, patch)
       },
+      askQuestion: (req) =>
+        new Promise<Record<string, string> | null>((resolve) => {
+          const block: Block = { kind: 'question', id: newId(), ts: Date.now(), requestId: req.requestId, questions: req.questions, status: 'pending' }
+          this.questions.set(req.requestId, { resolve, blockId: block.id })
+          this.upsertBlock(sessionId, block)
+          this.patchSession(sessionId, { status: 'waiting' })
+          this.notify(sessionId, 'approval', 'Frage vom Agenten', req.questions[0]?.question ?? '')
+        }),
       markTurn: (rewindTo) => {
         const blocks = this.store.getBlocks(sessionId)
         const last = [...blocks].reverse().find((b) => b.kind === 'user')

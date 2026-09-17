@@ -82,8 +82,14 @@ export const useStore = create<State>((set, get) => ({
   fsList: null,
   dialog: 'none',
   lastError: null,
-  drafts: {},
-  setDraft: (sessionId, text) => set((st) => ({ drafts: { ...st.drafts, [sessionId]: text } })),
+  drafts: JSON.parse(localStorage.getItem('agentDesk.drafts') ?? '{}'),
+  setDraft: (sessionId, text) =>
+    set((st) => {
+      const drafts = { ...st.drafts, [sessionId]: text }
+      if (!text) delete drafts[sessionId]
+      localStorage.setItem('agentDesk.drafts', JSON.stringify(drafts))
+      return { drafts }
+    }),
 
   setClient: (client, isDesktop) => set({ client, isDesktop }),
   setConnection: (connection) => set({ connection }),

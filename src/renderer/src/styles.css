@@ -247,7 +247,7 @@ select.input { appearance: none; padding-right: 26px; }
 .sys.error { color: var(--err); }
 .composer { display: flex; gap: 8px; align-items: flex-end; padding: 10px max(12px, calc((100% - 820px) / 2)) max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--bg); }
 .composer textarea {
-  flex: 1; resize: none; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--bg-2); color: var(--fg);
+  flex: 1; resize: vertical; min-height: 72px; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--bg-2); color: var(--fg);
   font: inherit; line-height: 1.4; max-height: 40vh; transition: border-color 0.12s, box-shadow 0.12s;
 }
 .composer textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
@@ -439,3 +439,16 @@ body.dragging [data-drop] { pointer-events: auto; }
 .msg.user.queued .bubble { opacity: 0.6; border: 1px dashed var(--line-strong); background: transparent; }
 .queued-label { display: block; font-size: 11px; color: var(--fg-3); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 2px; }
 .msg.user.queued .icon { margin-top: 8px; }
+
+/* questions from the agent */
+.question { border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--line)); border-radius: 12px; padding: 12px 14px; background: color-mix(in srgb, var(--accent) 6%, var(--bg)); display: flex; flex-direction: column; gap: 12px; }
+.question:not(.pending) { opacity: 0.75; border-color: var(--line); background: var(--bg-2); }
+.q-head { display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: 6px; flex-wrap: wrap; }
+.q-text { font-weight: 500; }
+.q-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; margin-bottom: 6px; }
+.q-option { flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; padding: 8px 10px; border: 1px solid var(--line); background: var(--bg); border-radius: 9px; }
+.q-option.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.input.small { padding: 5px 9px; font-size: 12.5px; }
+.tool-bg { font-size: 10.5px; color: var(--fg-3); text-transform: uppercase; letter-spacing: 0.05em; border: 1px solid var(--line-strong); border-radius: 999px; padding: 0 6px; }
+.tool-stop { display: inline-flex; color: var(--err); padding: 3px; border-radius: 5px; }
+.tool-stop:hover { background: color-mix(in srgb, var(--err) 15%, transparent); }

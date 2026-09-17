@@ -1,5 +1,9 @@
 # Agent Desk
 
+> **Hinweis:** Dieses Projekt ist zu 100 % vibe-coded. Der gesamte Code wurde von Claude (Claude Code)
+> im Dialog geschrieben und iterativ nach Feedback angepasst. Es gibt keine Tests und keinen Anspruch
+> auf Vollständigkeit oder Sicherheit. Nutzung auf eigene Verantwortung.
+
 Eine macOS-App (Electron + React + TypeScript), die **Claude Code** und **Codex** mit deinen
 eigenen Subscriptions in einer Chat-Oberfläche im Stil von Claude Desktop vereint, inklusive
 Git-Worktrees pro Session, Diff-Ansicht, integriertem Terminal und Fernsteuerung vom Handy.

@@ -1,5 +1,5 @@
 import { memo, useState, type ReactNode } from 'react'
-import { Bot, Check, ChevronDown, ChevronRight, FileText, Globe, ListChecks, Pencil, RotateCcw, Search, ShieldAlert, Terminal, Wrench, X } from 'lucide-react'
+import { Bot, Check, ChevronDown, ChevronRight, FileText, Globe, HelpCircle, ListChecks, Pencil, RotateCcw, Search, ShieldAlert, Square, Terminal, Wrench, X } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Block } from '@shared/protocol'
@@ -21,9 +21,11 @@ export const BlockView = memo(function BlockView({ block, sessionId }: { block: 
     case 'thinking':
       return <Collapsible label="Denkt nach…" body={block.text} muted streaming={block.streaming} />
     case 'tool':
-      return <ToolBlock block={block} />
+      return <ToolBlock block={block} sessionId={sessionId} />
     case 'approval':
       return <ApprovalBlock block={block} sessionId={sessionId} />
+    case 'question':
+      return <QuestionBlock block={block} sessionId={sessionId} />
     case 'result':
       return (
         <div className={`result ${block.ok ? '' : 'err'}`}>
@@ -115,14 +117,28 @@ const ICONS: Record<string, ReactNode> = {
   Plan: <ListChecks size={14} />
 }
 
-function ToolBlock({ block }: { block: Extract<Block, { kind: 'tool' }> }) {
+function ToolBlock({ block, sessionId }: { block: Extract<Block, { kind: 'tool' }>; sessionId: string }) {
   const [open, setOpen] = useState(false)
+  const client = useStore((s) => s.client)
   return (
-    <div className={`tool ${block.status}`}>
+    <div className={`tool ${block.status} ${block.background ? 'bg' : ''}`}>
       <button className="tool-head" onClick={() => setOpen(!open)}>
         <span className="tool-icon">{ICONS[block.name] ?? <Wrench size={14} />}</span>
         <span className="tool-name">{block.name}</span>
         <span className="tool-title">{block.title}</span>
+        {block.background && block.status === 'running' && <span className="tool-bg">Hintergrund</span>}
+        {block.taskId && block.status === 'running' && (
+          <span
+            className="tool-stop"
+            title="Task abbrechen"
+            onClick={(e) => {
+              e.stopPropagation()
+              client?.send({ t: 'task.stop', sessionId, taskId: block.taskId! })
+            }}
+          >
+            <Square size={11} fill="currentColor" />
+          </span>
+        )}
         <span className={`tool-status ${block.status}`}>
           {block.status === 'running' ? <span className="spinner" /> : block.status === 'error' ? <X size={13} /> : <Check size={13} />}
         </span>
@@ -131,6 +147,65 @@ function ToolBlock({ block }: { block: Extract<Block, { kind: 'tool' }> }) {
         <div className="tool-body">
           {block.input != null && block.name !== 'Bash' && <pre className="small">{JSON.stringify(block.input, null, 2)}</pre>}
           {block.output ? <pre>{block.output}</pre> : <span className="dim small">Keine Ausgabe</span>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function QuestionBlock({ block, sessionId }: { block: Extract<Block, { kind: 'question' }>; sessionId: string }) {
+  const client = useStore((s) => s.client)
+  const [answers, setAnswers] = useState<Record<string, string[]>>({})
+  const [other, setOther] = useState<Record<string, string>>({})
+  const pending = block.status === 'pending'
+  const pick = (q: string, label: string, multi?: boolean) =>
+    setAnswers((a) => {
+      const cur = a[q] ?? []
+      if (multi) return { ...a, [q]: cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label] }
+      return { ...a, [q]: [label] }
+    })
+  const complete = block.questions.every((q) => (answers[q.question]?.length ?? 0) > 0 || other[q.question]?.trim())
+  const submit = () => {
+    const out: Record<string, string> = {}
+    for (const q of block.questions) {
+      const o = other[q.question]?.trim()
+      const chosen = answers[q.question] ?? []
+      out[q.question] = [...chosen, ...(o ? [o] : [])].join(', ')
+    }
+    client?.send({ t: 'question.answer', sessionId, requestId: block.requestId, answers: out })
+  }
+  return (
+    <div className={`question ${block.status}`}>
+      {block.questions.map((q) => (
+        <div key={q.question} className="q">
+          <div className="q-head">
+            <HelpCircle size={14} /> <span className="chip">{q.header}</span> <span className="q-text">{q.question}</span>
+          </div>
+          {pending ? (
+            <>
+              <div className="q-options">
+                {q.options.map((o) => (
+                  <button key={o.label} className={`q-option ${(answers[q.question] ?? []).includes(o.label) ? 'active' : ''}`} onClick={() => pick(q.question, o.label, q.multiSelect)}>
+                    <span className="pop-main">{o.label}</span>
+                    {o.description && <span className="pop-desc">{o.description}</span>}
+                  </button>
+                ))}
+              </div>
+              <input className="input small" placeholder="Andere Antwort…" value={other[q.question] ?? ''} onChange={(e) => setOther({ ...other, [q.question]: e.target.value })} />
+            </>
+          ) : (
+            <div className="dim small">Antwort: {block.answers?.[q.question] ?? '–'}</div>
+          )}
+        </div>
+      ))}
+      {pending && (
+        <div className="approval-actions">
+          <button className="primary" disabled={!complete} onClick={submit}>
+            Antworten
+          </button>
+          <button className="ghost" onClick={() => client?.send({ t: 'question.answer', sessionId, requestId: block.requestId, answers: {} })}>
+            Überspringen
+          </button>
         </div>
       )}
     </div>

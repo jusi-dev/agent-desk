@@ -620,25 +620,46 @@ export class CodexProvider implements AgentProvider {
     return r.thread.id
   }
 
+  async stopTask(): Promise<void> {
+    /* Codex runs commands inside the turn; use interrupt instead. */
+  }
+
   /** `thread/revert` drops the turn with this id and everything after it. */
   async rewind(session: Session, rewindTo: string | undefined, droppedUserTurns: number): Promise<boolean> {
     if (!session.providerSessionId) return true
-    const dummySink: SessionSink = { upsert: () => {}, delta: () => {}, patch: () => {}, askApproval: async () => 'deny', markTurn: () => {} }
+    const dummySink: SessionSink = { upsert: () => {}, delta: () => {}, patch: () => {}, askApproval: async () => 'deny', markTurn: () => {}, askQuestion: async () => null }
     await this.ensureThread(session, dummySink)
     const threadId = this.bySession.get(session.id)!
-    let beforeTurnId = rewindTo
-    if (!beforeTurnId) {
-      // Older sessions carry no marker: the N-th user message from the end is the N-th turn from the end.
-      const r = await this.request<{ data: Array<{ id: string }> }>('thread/turns/list', {
-        threadId,
-        sortDirection: 'desc',
-        limit: Math.max(1, droppedUserTurns)
-      })
-      beforeTurnId = r.data[r.data.length - 1]?.id
-      if (!beforeTurnId) throw new Error('Keine Turns gefunden')
+    const errors: string[] = []
+    // 1. Marker from the user message (turn id).
+    if (rewindTo) {
+      try {
+        await this.request('thread/revert', { threadId, beforeTurnId: rewindTo })
+        return true
+      } catch (e) {
+        errors.push(`revert: ${(e as Error).message}`)
+      }
     }
-    await this.request('thread/revert', { threadId, beforeTurnId })
-    return true
+    // 2. Count-based: the N-th user message from the end is the N-th turn from the end.
+    try {
+      const r = await this.request<{ data: Array<{ id: string }> }>('thread/turns/list', { threadId, sortDirection: 'desc', limit: Math.max(1, droppedUserTurns) })
+      const id = r.data[r.data.length - 1]?.id
+      if (id) {
+        await this.request('thread/revert', { threadId, beforeTurnId: id })
+        return true
+      }
+      errors.push('turns/list: keine Turns')
+    } catch (e) {
+      errors.push(`turns/list: ${(e as Error).message}`)
+    }
+    // 3. Legacy rollback.
+    try {
+      await this.request('thread/rollback', { threadId, numTurns: Math.max(1, droppedUserTurns) })
+      return true
+    } catch (e) {
+      errors.push(`rollback: ${(e as Error).message}`)
+    }
+    throw new Error(errors.join(' · '))
   }
 
   async interrupt(sessionId: string): Promise<void> {

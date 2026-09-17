@@ -86,6 +86,18 @@ export type Block =
       input?: unknown
       output?: string
       status: 'running' | 'done' | 'error'
+      /** Background task id (Claude Code); allows stopping it while the chat stays usable. */
+      taskId?: string
+      background?: boolean
+    }
+  | {
+      kind: 'question'
+      id: string
+      ts: number
+      requestId: string
+      questions: { question: string; header: string; multiSelect?: boolean; options: { label: string; description?: string }[] }[]
+      answers?: Record<string, string>
+      status: 'pending' | 'answered' | 'cancelled'
     }
   | {
       kind: 'approval'
@@ -228,6 +240,8 @@ export type ClientMessage =
   | { t: 'prompt'; sessionId: string; text: string }
   | { t: 'interrupt'; sessionId: string }
   | { t: 'queue.remove'; sessionId: string; blockId: string }
+  | { t: 'question.answer'; sessionId: string; requestId: string; answers: Record<string, string> }
+  | { t: 'task.stop'; sessionId: string; taskId: string }
   | { t: 'approval.respond'; sessionId: string; requestId: string; decision: ApprovalDecision }
   | { t: 'diff.get'; sessionId: string }
   | { t: 'term.open'; sessionId: string; cols: number; rows: number }
