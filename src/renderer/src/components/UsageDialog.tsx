@@ -1,0 +1,75 @@
+import { useEffect } from 'react'
+import { RefreshCw } from 'lucide-react'
+import type { Provider, ProviderUsage } from '@shared/protocol'
+import { useStore } from '../lib/store'
+import { ProviderLogo } from './icons'
+
+function until(ts?: number): string {
+  if (!ts) return ''
+  const diff = ts - Date.now()
+  if (diff <= 0) return 'setzt gleich zurück'
+  const h = Math.floor(diff / 3600000)
+  const m = Math.floor((diff % 3600000) / 60000)
+  if (h >= 48) return `Reset in ${Math.round(h / 24)} Tagen`
+  return `Reset in ${h}h ${m}min`
+}
+
+export function UsageBars({ u }: { u: ProviderUsage }) {
+  if (u.windows.length === 0) return <div className="dim small">{u.note ?? 'Keine Daten'}</div>
+  return (
+    <div className="usage-bars">
+      {u.windows.map((w) => (
+        <div key={w.label} className="usage-row">
+          <div className="usage-label">
+            <span>{w.label}</span>
+            <span className={`dim small ${w.status}`}>
+              {w.usedPercent}% · {until(w.resetsAt)}
+            </span>
+          </div>
+          <div className="bar">
+            <div className={`fill ${w.status ?? 'ok'}`} style={{ width: `${Math.min(100, w.usedPercent)}%` }} />
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function UsageDialog() {
+  const { client, setDialog, usage } = useStore()
+  useEffect(() => {
+    client?.send({ t: 'usage.get' })
+  }, [client])
+  const providers: Provider[] = ['claude', 'codex']
+  return (
+    <div className="modal-backdrop" onClick={() => setDialog('none')}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="row">
+          <h2 className="grow">Kontingent</h2>
+          <button className="icon" title="Aktualisieren" onClick={() => client?.send({ t: 'usage.get' })}>
+            <RefreshCw size={15} />
+          </button>
+        </div>
+        {providers.map((p) => {
+          const u = usage[p]
+          return (
+            <section key={p} className="usage-section">
+              <div className="row">
+                <ProviderLogo provider={p} size={16} />
+                <strong>{p === 'claude' ? 'Claude' : 'Codex'}</strong>
+                {u?.plan && <span className="chip">{u.plan}</span>}
+                <span className="dim small grow right">{u ? new Date(u.updatedAt).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' }) : '…'}</span>
+              </div>
+              {u ? <UsageBars u={u} /> : <div className="dim small">Lade…</div>}
+            </section>
+          )
+        })}
+        <div className="modal-actions">
+          <button className="primary" onClick={() => setDialog('none')}>
+            Schliessen
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

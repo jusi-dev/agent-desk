@@ -21,7 +21,7 @@ async function hasClaudeCredentials(): Promise<boolean> {
   }
   return false
 }
-import type { Block, ProviderStatus, Session } from '@shared/protocol'
+import type { Block, ModelOption, ProviderStatus, ProviderUsage, Session, UsageWindow } from '@shared/protocol'
 import { type AgentProvider, type SessionSink, newId } from './types'
 import { findBin } from '../env'
 
@@ -76,6 +76,19 @@ function toolResultText(content: unknown): string {
 export class ClaudeProvider implements AgentProvider {
   readonly id = 'claude' as const
   private active = new Map<string, Active>()
+  private usageWindows = new Map<string, UsageWindow>()
+  private usageUpdatedAt = 0
+  onUsage: (u: ProviderUsage) => void = () => {}
+
+  /** Latest rate-limit information seen on any query (claude.ai subscriptions only). */
+  usage(): ProviderUsage {
+    return {
+      provider: 'claude',
+      windows: [...this.usageWindows.values()],
+      updatedAt: this.usageUpdatedAt,
+      note: this.usageWindows.size ? undefined : 'Wird nach dem ersten Prompt aus den Rate-Limit-Events des SDK befüllt.'
+    }
+  }
 
   /**
    * Prefer the user's own `claude` install: on macOS its Keychain entry is
@@ -84,6 +97,21 @@ export class ClaudeProvider implements AgentProvider {
    */
   private executable(): string | undefined {
     return findBin('claude', process.env.AGENT_DESK_CLAUDE_BIN) ?? undefined
+  }
+
+  /**
+   * Claude Code resolves aliases itself; the SDK only exposes the list from
+   * inside a running query, so this is a static list of current models.
+   */
+  async models(): Promise<ModelOption[]> {
+    const efforts = ['low', 'medium', 'high', 'xhigh', 'max']
+    return [
+      { id: '', label: 'Standard (Claude Code Einstellung)', efforts, isDefault: true },
+      { id: 'claude-fable-5-1', label: 'Fable 5.1', description: 'Stärkstes Modell', efforts, defaultEffort: 'high' },
+      { id: 'opus', label: 'Opus 5', description: 'Komplexe Aufgaben', efforts, defaultEffort: 'high' },
+      { id: 'sonnet', label: 'Sonnet 5', description: 'Schnell und ausgewogen', efforts, defaultEffort: 'medium' },
+      { id: 'haiku', label: 'Haiku 4.5', description: 'Sehr schnell, einfache Aufgaben', efforts, defaultEffort: 'low' }
+    ]
   }
 
   async status(): Promise<ProviderStatus> {
@@ -108,9 +136,12 @@ export class ClaudeProvider implements AgentProvider {
       pathToClaudeCodeExecutable: this.executable(),
       abortController: abort,
       includePartialMessages: true,
-      permissionMode: 'default',
+      permissionMode: (session.permissionMode as Options['permissionMode']) || 'default',
+      allowDangerouslySkipPermissions: session.permissionMode === 'bypassPermissions' ? true : undefined,
       resume: session.providerSessionId,
-      model: session.model,
+      forkSession: session.pendingFork ? true : undefined,
+      model: session.model || undefined,
+      effort: (session.effort as Options['effort']) || undefined,
       settingSources: ['user', 'project', 'local'],
       systemPrompt: { type: 'preset', preset: 'claude_code' },
       canUseTool: async (toolName, input, { signal }) => {
@@ -169,7 +200,7 @@ export class ClaudeProvider implements AgentProvider {
         switch (msg.type) {
           case 'system': {
             if (msg.subtype === 'init') {
-              sink.patch({ providerSessionId: msg.session_id, model: msg.model })
+              sink.patch({ providerSessionId: msg.session_id, model: session.model || undefined, pendingFork: undefined })
             } else if (msg.subtype === 'permission_denied') {
               sink.upsert({ kind: 'system', id: newId(), ts: Date.now(), level: 'warn', text: msg.message })
             }
@@ -244,6 +275,27 @@ export class ClaudeProvider implements AgentProvider {
             }
             break
           }
+          case 'rate_limit_event': {
+            const info = msg.rate_limit_info
+            const key = info.rateLimitType ?? 'session'
+            const labels: Record<string, string> = {
+              five_hour: '5-Stunden-Fenster',
+              seven_day: '7-Tage-Fenster',
+              seven_day_opus: '7 Tage (Opus)',
+              seven_day_sonnet: '7 Tage (Sonnet)',
+              seven_day_overage_included: '7 Tage inkl. Überschreitung',
+              overage: 'Zusatzkontingent'
+            }
+            this.usageWindows.set(key, {
+              label: labels[key] ?? key,
+              usedPercent: Math.round((info.utilization ?? 0) * 100),
+              resetsAt: info.resetsAt ? info.resetsAt * 1000 : undefined,
+              status: info.status === 'rejected' ? 'rejected' : info.status === 'allowed_warning' ? 'warning' : 'ok'
+            })
+            this.usageUpdatedAt = Date.now()
+            this.onUsage(this.usage())
+            break
+          }
           case 'result': {
             finishStreaming()
             const usage = msg.usage
@@ -274,6 +326,11 @@ export class ClaudeProvider implements AgentProvider {
     } finally {
       this.active.delete(session.id)
     }
+  }
+
+  /** Claude Code forks on the next prompt (`resume` + `forkSession`), so nothing to do now. */
+  async fork(): Promise<string | null> {
+    return null
   }
 
   async interrupt(sessionId: string): Promise<void> {

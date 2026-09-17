@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { Provider } from '@shared/protocol'
 import { useStore } from '../lib/store'
+import { ModelPicker } from './ModelPicker'
+import { PermissionPicker } from './PermissionPicker'
 
 export function NewSessionDialog() {
   const { client, setDialog, isDesktop, projects, fsList, providers } = useStore()
@@ -8,6 +10,9 @@ export function NewSessionDialog() {
   const [path, setPath] = useState(projects.recent[0] ?? '')
   const [useWorktree, setUseWorktree] = useState(true)
   const [title, setTitle] = useState('')
+  const [model, setModel] = useState('')
+  const [effort, setEffort] = useState('')
+  const [permissionMode, setPermissionMode] = useState('')
   const [browse, setBrowse] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
@@ -30,7 +35,7 @@ export function NewSessionDialog() {
     client.send({
       t: 'session.create',
       req: Math.random().toString(36).slice(2),
-      input: { provider, projectPath: path.trim(), useWorktree, title: title.trim() || undefined }
+      input: { provider, projectPath: path.trim(), useWorktree, title: title.trim() || undefined, model: model || undefined, effort: effort || undefined, permissionMode: permissionMode || undefined }
     })
     // The store closes the dialog on success and shows an error banner otherwise.
     setTimeout(() => setSubmitting(false), 4000)
@@ -100,6 +105,22 @@ export function NewSessionDialog() {
             Eigener Git-Worktree + Branch für diese Session
             {wtDisabled && <span className="dim"> (kein Git-Repository)</span>}
           </span>
+        </label>
+        <label className="field">
+          <span>Modell</span>
+          <ModelPicker
+            provider={provider}
+            model={model}
+            effort={effort}
+            onChange={(p) => {
+              if (p.model !== undefined) setModel(p.model)
+              if (p.effort !== undefined) setEffort(p.effort)
+            }}
+          />
+        </label>
+        <label className="field">
+          <span>Berechtigungen</span>
+          <PermissionPicker provider={provider} value={permissionMode} onChange={setPermissionMode} />
         </label>
         <label className="field">
           <span>Titel (optional)</span>

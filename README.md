@@ -52,9 +52,39 @@ npm run dist       # erzeugt dist/Agent Desk.app und .dmg (unsigniert)
 Das Token liegt in `~/Library/Application Support/agent-desk/data/config.json` und kann dort
 geändert werden (App danach neu starten). `listenAll: false` beschränkt den Server auf 127.0.0.1.
 
+## Modell, Effort und Berechtigungen
+
+Pro Session lassen sich Modell, Reasoning-Effort und Berechtigungsmodus wählen (Header-Auswahl bzw.
+„…“-Menü, beim Anlegen im Dialog). Codex-Modelle kommen aus `model/list`, Claude-Modelle sind eine
+statische Liste (das SDK kennt sie nur innerhalb einer laufenden Query).
+
+Berechtigungsmodi:
+
+| Agent Desk      | Claude Code (`permissionMode`) | Codex (`approvalPolicy` / `sandbox`) |
+|-----------------|--------------------------------|--------------------------------------|
+| Nachfragen      | `default`                      | `on-request` / `workspace-write`     |
+| Edits automatisch | `acceptEdits`                | –                                    |
+| Nur lesen       | –                              | `on-request` / `read-only`           |
+| Auto            | `auto` (Klassifizierer)        | `never` / `workspace-write`          |
+| Nur planen      | `plan`                         | –                                    |
+| Alles erlauben  | `bypassPermissions`            | `never` / `danger-full-access`       |
+
+## Forken
+
+„…“ → „Forken…“ kopiert den Verlauf in eine neue Session. Beim gleichen Agenten wird die
+Unterhaltung anbieterseitig geforkt (Codex `thread/fork`, Claude `resume` + `forkSession` beim
+ersten Prompt). Beim Wechsel des Agenten wird der bisherige Verlauf als Text (max. 40k Zeichen)
+dem ersten Prompt vorangestellt.
+
+## Kontingent
+
+Das Tacho-Symbol in der Sidebar zeigt die Nutzung pro Anbieter: Codex über `account/rateLimits/read`
+und die `account/rateLimits/updated`-Notification, Claude über die `rate_limit_event`-Nachrichten
+des SDK (erscheinen nach dem ersten Prompt einer Session).
+
 ## Genehmigungen
 
-Beide Agenten laufen mit ihrem Standard-Sicherheitsmodus:
+Beide Agenten laufen standardmässig im Modus „Nachfragen“:
 
 - Claude Code: `permissionMode: default`, jede nicht per Settings erlaubte Tool-Nutzung wird als
   Genehmigungskarte im Chat angezeigt („Immer in dieser Session“ legt eine Session-Regel an).

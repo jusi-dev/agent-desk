@@ -16,6 +16,8 @@ export interface AgentProvider {
   /** Send a user prompt and stream events until the turn finishes. */
   prompt(session: Session, text: string, sink: SessionSink): Promise<void>
   interrupt(sessionId: string): Promise<void>
+  /** Provider-side fork of a conversation; returns the new provider session id (or null to fork lazily). */
+  fork(session: Session): Promise<string | null>
   /** Release any resources tied to a session (thread handles, abort controllers). */
   dispose(sessionId: string): void
   shutdown(): Promise<void>

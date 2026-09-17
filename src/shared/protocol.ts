@@ -17,6 +17,17 @@ export interface Session {
   /** Provider-side conversation id (Claude session_id or Codex threadId). */
   providerSessionId?: string
   model?: string
+  /** Reasoning effort; provider-specific vocabulary (Claude: low…max, Codex: from model/list). */
+  effort?: string
+  /** Provider-specific permission mode id, see PERMISSION_MODES. */
+  permissionMode?: string
+  archived?: boolean
+  /** Session this one was forked from. */
+  forkOf?: string
+  /** Same-provider fork not yet materialised on the provider side (Claude forks lazily on first prompt). */
+  pendingFork?: boolean
+  /** Cross-provider fork: transcript to prepend to the first prompt. */
+  pendingContext?: string
   status: SessionStatus
   createdAt: number
   updatedAt: number
@@ -99,11 +110,58 @@ export interface RemoteInfo {
   qrDataUrl?: string
 }
 
+export interface UsageWindow {
+  label: string
+  usedPercent: number
+  resetsAt?: number
+  status?: 'ok' | 'warning' | 'rejected'
+}
+
+export interface ProviderUsage {
+  provider: Provider
+  plan?: string
+  windows: UsageWindow[]
+  updatedAt: number
+  note?: string
+}
+
 export interface ProviderStatus {
   provider: Provider
   available: boolean
   loggedIn: boolean | null
   detail: string
+}
+
+export interface ModelOption {
+  id: string
+  label: string
+  description?: string
+  efforts: string[]
+  defaultEffort?: string
+  isDefault?: boolean
+}
+
+export interface PermissionModeOption {
+  id: string
+  label: string
+  description: string
+  danger?: boolean
+}
+
+export const PERMISSION_MODES: Record<Provider, PermissionModeOption[]> = {
+  claude: [
+    { id: 'default', label: 'Nachfragen', description: 'Fragt bei jeder nicht freigegebenen Aktion' },
+    { id: 'acceptEdits', label: 'Edits automatisch', description: 'Dateiänderungen ohne Rückfrage, Befehle fragen' },
+    { id: 'auto', label: 'Auto', description: 'Ein Klassifizierer entscheidet über Freigaben' },
+    { id: 'plan', label: 'Nur planen', description: 'Keine Änderungen, nur Analyse und Plan' },
+    { id: 'bypassPermissions', label: 'Alles erlauben', description: 'Keine Rückfragen, keine Sandbox', danger: true }
+  ],
+  codex: [
+    { id: 'on-request', label: 'Nachfragen', description: 'Sandbox mit Schreibzugriff im Projekt, fragt bei Bedarf' },
+    { id: 'read-only', label: 'Nur lesen', description: 'Sandbox ohne Schreibzugriff' },
+    { id: 'auto', label: 'Auto', description: 'Sandbox mit Schreibzugriff, keine Rückfragen' },
+    { id: 'full-access', label: 'Alles erlauben', description: 'Keine Sandbox, keine Rückfragen', danger: true }
+  ]
 }
 
 export interface CreateSessionInput {
@@ -112,6 +170,15 @@ export interface CreateSessionInput {
   useWorktree: boolean
   title?: string
   model?: string
+  effort?: string
+  permissionMode?: string
+}
+
+export interface ForkSessionInput {
+  id: string
+  provider: Provider
+  title?: string
+  useWorktree: boolean
 }
 
 // ---- client -> server -------------------------------------------------------
@@ -121,6 +188,10 @@ export type ClientMessage =
   | { t: 'session.delete'; id: string; removeWorktree: boolean }
   | { t: 'session.open'; id: string }
   | { t: 'session.rename'; id: string; title: string }
+  | { t: 'session.settings'; id: string; model?: string | null; effort?: string | null; permissionMode?: string | null }
+  | { t: 'session.fork'; req: string; input: ForkSessionInput }
+  | { t: 'session.archive'; id: string; archived: boolean }
+  | { t: 'models.list' }
   | { t: 'prompt'; sessionId: string; text: string }
   | { t: 'interrupt'; sessionId: string }
   | { t: 'approval.respond'; sessionId: string; requestId: string; decision: ApprovalDecision }
@@ -139,6 +210,7 @@ export type ClientMessage =
   | { t: 'fs.list'; path: string }
   | { t: 'remote.info' }
   | { t: 'providers.status' }
+  | { t: 'usage.get' }
 
 // ---- server -> client -------------------------------------------------------
 export type ServerMessage =
@@ -160,6 +232,8 @@ export type ServerMessage =
   | { t: 'fs.list'; path: string; dirs: string[]; isGitRepo: boolean; error?: string }
   | { t: 'remote.info'; info: RemoteInfo }
   | { t: 'providers.status'; statuses: ProviderStatus[] }
+  | { t: 'models'; models: Record<Provider, ModelOption[]> }
+  | { t: 'usage'; usage: ProviderUsage[] }
   | { t: 'error'; message: string }
 
 export const DEFAULT_PORT = 47821

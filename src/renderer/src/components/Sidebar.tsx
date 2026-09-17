@@ -1,5 +1,5 @@
 import { useState, type DragEvent } from 'react'
-import { ChevronDown, ChevronRight, Download, FolderPlus, MoreHorizontal, Pencil, Plus, Smartphone, Trash2, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Download, FolderPlus, Gauge, MoreHorizontal, Pencil, Plus, Smartphone, Trash2, X } from 'lucide-react'
 import { useStore } from '../lib/store'
 import type { Group, Session } from '@shared/protocol'
 import { ProviderBadge } from './icons'
@@ -11,6 +11,8 @@ export function Sidebar() {
   const [renaming, setRenaming] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [newGroup, setNewGroup] = useState<string | null>(null)
+  const [showArchive, setShowArchive] = useState(false)
+  const archived = sessions.filter((s) => s.archived)
 
   const createGroup = () => {
     if (newGroup?.trim()) client?.send({ t: 'group.create', name: newGroup })
@@ -20,6 +22,7 @@ export function Sidebar() {
   const grouped = new Map<string, Session[]>()
   const ungrouped: Session[] = []
   for (const s of sessions) {
+    if (s.archived) continue
     if (s.groupId && groups.some((g) => g.id === s.groupId)) {
       if (!grouped.has(s.groupId)) grouped.set(s.groupId, [])
       grouped.get(s.groupId)!.push(s)
@@ -93,6 +96,20 @@ export function Sidebar() {
           ))}
           <button disabled={!s.groupId} onClick={() => (client?.send({ t: 'session.move', id: s.id, groupId: null }), setMenuFor(null))}>
             Keine Gruppe
+          </button>
+          <div className="menu-sep" />
+          <button onClick={() => (client?.send({ t: 'session.archive', id: s.id, archived: !s.archived }), setMenuFor(null))}>
+            {s.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />} {s.archived ? 'Wiederherstellen' : 'Archivieren'}
+          </button>
+          <button
+            className="danger-text"
+            onClick={() => {
+              if (window.confirm(`Session „${s.title}“ endgültig löschen?${s.worktree ? ' Der Worktree bleibt erhalten.' : ''}`))
+                client?.send({ t: 'session.delete', id: s.id, removeWorktree: false })
+              setMenuFor(null)
+            }}
+          >
+            <Trash2 size={13} /> Löschen
           </button>
           <button
             onClick={() => {
@@ -184,6 +201,19 @@ export function Sidebar() {
           ))}
           {sessions.length === 0 && <div className="dim pad">Noch keine Sessions.</div>}
         </div>
+        {archived.length > 0 && (
+          <div className="group archive">
+            <div className="group-head">
+              <button className="group-toggle" onClick={() => setShowArchive(!showArchive)}>
+                {showArchive ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                <Archive size={12} />
+                <span className="group-name">Archiv</span>
+                <span className="count">{archived.length}</span>
+              </button>
+            </div>
+            {showArchive && archived.map(renderSession)}
+          </div>
+        )}
       </div>
       <div className="sidebar-foot">
         <button className="ghost with-icon" title="Neue Gruppe" onClick={() => setNewGroup('')}>
@@ -191,6 +221,9 @@ export function Sidebar() {
         </button>
         <button className="ghost with-icon" title="Sessions importieren" onClick={() => setDialog('import')}>
           <Download size={15} />
+        </button>
+        <button className="ghost with-icon" title="Kontingent" onClick={() => setDialog('usage')}>
+          <Gauge size={15} />
         </button>
         <button className="ghost with-icon" title="Vom Handy steuern" onClick={() => setDialog('remote')}>
           <Smartphone size={15} />

@@ -7,6 +7,7 @@ import { NewSessionDialog } from './components/NewSessionDialog'
 import { RemoteDialog } from './components/RemoteDialog'
 import { TokenPrompt } from './components/TokenPrompt'
 import { ImportDialog } from './components/ImportDialog'
+import { UsageDialog } from './components/UsageDialog'
 import { AppMark } from './components/icons'
 import { Plus } from 'lucide-react'
 
@@ -62,6 +63,7 @@ export function App() {
       {dialog === 'new' && <NewSessionDialog />}
       {dialog === 'remote' && <RemoteDialog />}
       {dialog === 'import' && <ImportDialog />}
+      {dialog === 'usage' && <UsageDialog />}
     </div>
   )
 }

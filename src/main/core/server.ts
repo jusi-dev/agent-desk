@@ -9,7 +9,9 @@ import type {
   Block,
   ClientMessage,
   CreateSessionInput,
+  ForkSessionInput,
   ImportCandidate,
+  ModelOption,
   Provider,
   RemoteInfo,
   ServerMessage,
@@ -36,6 +38,19 @@ const MIME: Record<string, string> = {
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
   '.webmanifest': 'application/manifest+json'
+}
+
+/** Plain-text transcript for handing a conversation to a different agent. Keeps the last ~40k chars. */
+function transcriptForHandoff(blocks: Block[]): string {
+  const parts: string[] = []
+  for (const b of blocks) {
+    if (b.kind === 'user') parts.push(`## Benutzer\n${b.text}`)
+    else if (b.kind === 'assistant') parts.push(`## Assistent\n${b.text}`)
+    else if (b.kind === 'tool') parts.push(`> Tool ${b.name}: ${b.title}${b.output ? `\n${b.output.slice(0, 800)}` : ''}`)
+  }
+  let text = parts.join('\n\n')
+  if (text.length > 40000) text = '…\n' + text.slice(-40000)
+  return `Du übernimmst eine laufende Unterhaltung von einem anderen Coding-Agenten. Hier ist der bisherige Verlauf:\n\n${text}`
 }
 
 interface PendingApproval {
@@ -67,6 +82,8 @@ export class CoreServer {
   ) {
     this.version = version
     this.providers = { claude: this.claude, codex: this.codex }
+    this.claude.onUsage = (u) => this.broadcast({ t: 'usage', usage: [u] })
+    this.codex.onUsage = (u) => this.broadcast({ t: 'usage', usage: [u] })
     this.terms = new TerminalManager(
       (sessionId, data) => this.broadcast({ t: 'term.data', sessionId, data }),
       (sessionId) => this.broadcast({ t: 'term.exit', sessionId })
@@ -175,6 +192,39 @@ export class CoreServer {
       case 'session.open':
         this.send(ws, { t: 'session.blocks', sessionId: msg.id, blocks: this.store.getBlocks(msg.id) })
         return
+      case 'session.settings': {
+        const patch: Partial<Session> = {}
+        if (msg.model !== undefined) patch.model = msg.model || undefined
+        if (msg.effort !== undefined) patch.effort = msg.effort || undefined
+        if (msg.permissionMode !== undefined) patch.permissionMode = msg.permissionMode || undefined
+        this.patchSession(msg.id, patch)
+        return
+      }
+      case 'session.fork': {
+        try {
+          const session = await this.forkSession(msg.input)
+          this.send(ws, { t: 'session.created', req: msg.req, session })
+        } catch (e) {
+          this.send(ws, { t: 'session.created', req: msg.req, error: (e as Error).message })
+        }
+        return
+      }
+      case 'session.archive':
+        this.patchSession(msg.id, { archived: msg.archived })
+        return
+      case 'usage.get': {
+        const usage = [this.claude.usage(), await this.codex.usage().catch((e) => ({ provider: 'codex' as const, windows: [], updatedAt: Date.now(), note: (e as Error).message }))]
+        this.send(ws, { t: 'usage', usage })
+        return
+      }
+      case 'models.list': {
+        const [claude, codex] = await Promise.all([
+          this.claude.models(),
+          this.codex.models().catch(() => [] as ModelOption[])
+        ])
+        this.send(ws, { t: 'models', models: { claude, codex } })
+        return
+      }
       case 'session.rename': {
         const s = this.store.get(msg.id)
         if (s) this.patchSession(s.id, { title: msg.title })
@@ -319,8 +369,10 @@ export class CoreServer {
   private upsertBlock(sessionId: string, block: Block): void {
     const blocks = this.store.getBlocks(sessionId)
     const i = blocks.findIndex((b) => b.id === block.id)
-    if (i >= 0) blocks[i] = block
-    else blocks.push(block)
+    // Copy: providers keep mutating their own block objects while streaming.
+    const copy = { ...block }
+    if (i >= 0) blocks[i] = copy
+    else blocks.push(copy)
     this.store.setBlocks(sessionId, blocks)
     this.broadcast({ t: 'block.upsert', sessionId, block })
   }
@@ -345,13 +397,70 @@ export class CoreServer {
       projectPath,
       cwd,
       worktree,
-      model: input.model,
+      model: input.model || undefined,
+      effort: input.effort || undefined,
+      permissionMode: input.permissionMode || undefined,
       status: 'idle',
       createdAt: now,
       updatedAt: now
     }
     this.store.upsert(session)
     this.store.setBlocks(session.id, [])
+    this.broadcast({ t: 'sessions', sessions: this.store.list() })
+    return session
+  }
+
+  /**
+   * Fork: copies the transcript into a new session. Same provider → the
+   * provider forks its own conversation (Codex now, Claude on first prompt).
+   * Other provider → the transcript is prepended to the first prompt.
+   */
+  private async forkSession(input: ForkSessionInput): Promise<Session> {
+    const src = this.store.get(input.id)
+    if (!src) throw new Error('Session nicht gefunden')
+    const blocks = this.store.getBlocks(src.id)
+    const title = input.title?.trim() || `${src.title} (Fork)`
+    let cwd = src.cwd
+    let worktree = src.worktree
+    if (input.useWorktree) {
+      if (!(await isGitRepo(src.projectPath))) throw new Error('Worktrees brauchen ein Git-Repository.')
+      worktree = await createWorktree(src.projectPath, title)
+      cwd = worktree.path
+    }
+    const same = input.provider === src.provider
+    const now = Date.now()
+    const session: Session = {
+      id: newId(),
+      title,
+      provider: input.provider,
+      projectPath: src.projectPath,
+      cwd,
+      worktree,
+      model: same ? src.model : undefined,
+      effort: same ? src.effort : undefined,
+      permissionMode: same ? src.permissionMode : undefined,
+      groupId: src.groupId,
+      forkOf: src.id,
+      status: 'idle',
+      createdAt: now,
+      updatedAt: now,
+      lastPreview: src.lastPreview
+    }
+    if (same && src.providerSessionId) {
+      const forked = await this.providers[src.provider].fork(src)
+      if (forked) session.providerSessionId = forked
+      else {
+        session.providerSessionId = src.providerSessionId
+        session.pendingFork = true
+      }
+    } else if (!same) {
+      session.pendingContext = transcriptForHandoff(blocks)
+    }
+    this.store.upsert(session)
+    this.store.setBlocks(session.id, [
+      ...blocks.map((b) => ({ ...b })),
+      { kind: 'system', id: newId(), ts: now, level: 'info', text: `Fork von „${src.title}“${same ? '' : ` (${src.provider} → ${input.provider}, Verlauf wird beim ersten Prompt übergeben)`}` }
+    ])
     this.broadcast({ t: 'sessions', sessions: this.store.list() })
     return session
   }
@@ -444,7 +553,12 @@ export class CoreServer {
     this.patchSession(sessionId, { status: 'running', lastPreview: text.slice(0, 80) })
     const sink = this.sinkFor(sessionId)
     try {
-      await this.providers[s.provider].prompt(this.store.get(sessionId)!, text, sink)
+      let providerText = text
+      if (s.pendingContext) {
+        providerText = `${s.pendingContext}\n\n---\n\nNeue Anweisung des Benutzers:\n${text}`
+        this.patchSession(sessionId, { pendingContext: undefined })
+      }
+      await this.providers[s.provider].prompt(this.store.get(sessionId)!, providerText, sink)
       this.patchSession(sessionId, { status: 'idle' })
     } catch (e) {
       sink.upsert({ kind: 'system', id: newId(), ts: Date.now(), level: 'error', text: (e as Error).message })

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Block, DiffFile, Group, ImportCandidate, ProviderStatus, RemoteInfo, ServerMessage, Session } from '@shared/protocol'
+import type { Block, DiffFile, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, ServerMessage, Session } from '@shared/protocol'
 import type { Client } from './ws'
 
 export type Tab = 'chat' | 'diff' | 'terminal'
@@ -11,6 +11,8 @@ interface State {
   version: string
   sessions: Session[]
   groups: Group[]
+  models: Record<Provider, ModelOption[]> | null
+  usage: Partial<Record<Provider, ProviderUsage>>
   importCandidates: ImportCandidate[] | null
   importErrors: string[]
   importResult: { imported: number; errors: string[] } | null
@@ -23,7 +25,7 @@ interface State {
   providers: ProviderStatus[]
   projects: { recent: string[]; home: string }
   fsList: { path: string; dirs: string[]; isGitRepo: boolean; error?: string } | null
-  dialog: 'none' | 'new' | 'remote' | 'import'
+  dialog: 'none' | 'new' | 'remote' | 'import' | 'usage'
   lastError: string | null
 
   setClient(c: Client, isDesktop: boolean): void
@@ -43,6 +45,8 @@ export const useStore = create<State>((set, get) => ({
   version: '',
   sessions: [],
   groups: [],
+  models: null,
+  usage: {},
   importCandidates: null,
   importErrors: [],
   importResult: null,
@@ -87,6 +91,15 @@ export const useStore = create<State>((set, get) => ({
       case 'groups':
         set({ groups: msg.groups })
         break
+      case 'models':
+        set({ models: msg.models })
+        break
+      case 'usage': {
+        const usage = { ...s.usage }
+        for (const u of msg.usage) usage[u.provider] = u
+        set({ usage })
+        break
+      }
       case 'import.candidates':
         set({ importCandidates: msg.candidates, importErrors: msg.errors })
         break

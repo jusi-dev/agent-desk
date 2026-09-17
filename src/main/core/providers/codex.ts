@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { Block, ImportCandidate, ProviderStatus, Session } from '@shared/protocol'
+import type { Block, ImportCandidate, ModelOption, ProviderStatus, ProviderUsage, Session } from '@shared/protocol'
 import { type AgentProvider, type SessionSink, newId } from './types'
 import { findBin } from '../env'
 
@@ -55,6 +55,31 @@ interface ThreadState {
 }
 
 const CODEX_HOME = process.env.CODEX_HOME ?? join(homedir(), '.codex')
+
+/** Map Agent Desk permission mode ids to Codex approval policy + sandbox mode. */
+function codexPolicy(mode?: string): { approvalPolicy: string; sandbox: string } {
+  switch (mode) {
+    case 'read-only':
+      return { approvalPolicy: 'on-request', sandbox: 'read-only' }
+    case 'auto':
+      return { approvalPolicy: 'never', sandbox: 'workspace-write' }
+    case 'full-access':
+      return { approvalPolicy: 'never', sandbox: 'danger-full-access' }
+    default:
+      return { approvalPolicy: 'on-request', sandbox: 'workspace-write' }
+  }
+}
+
+function codexSandboxPolicy(session: Session): unknown {
+  switch (codexPolicy(session.permissionMode).sandbox) {
+    case 'read-only':
+      return { type: 'readOnly', networkAccess: false }
+    case 'danger-full-access':
+      return { type: 'dangerFullAccess' }
+    default:
+      return { type: 'workspaceWrite', writableRoots: [session.cwd], networkAccess: true, excludeTmpdirEnvVar: false, excludeSlashTmp: false }
+  }
+}
 
 /**
  * Codex via `codex app-server` (JSON-RPC 2.0 over stdio). One server process
@@ -273,6 +298,11 @@ export class CodexProvider implements AgentProvider {
 
   private onNotification(n: RpcNotification): void {
     const p = (n.params ?? {}) as Record<string, unknown>
+    if (n.method === 'account/rateLimits/updated' && p.rateLimits) {
+      this.lastUsage = this.snapshotToUsage(p.rateLimits as Parameters<CodexProvider['snapshotToUsage']>[0])
+      this.onUsage(this.lastUsage)
+      return
+    }
     const threadId = String(p.threadId ?? '')
     const t = this.threads.get(threadId)
     if (!t) return
@@ -416,7 +446,7 @@ export class CodexProvider implements AgentProvider {
       st.sink = sink
       return st
     }
-    const common = { cwd: session.cwd, approvalPolicy: 'on-request', sandbox: 'workspace-write', model: session.model ?? null }
+    const common = { cwd: session.cwd, ...codexPolicy(session.permissionMode), model: session.model || null }
     let threadId: string
     if (session.providerSessionId) {
       try {
@@ -453,7 +483,11 @@ export class CodexProvider implements AgentProvider {
     try {
       await this.request('turn/start', {
         threadId,
-        input: [{ type: 'text', text, text_elements: [] }]
+        input: [{ type: 'text', text, text_elements: [] }],
+        model: session.model || null,
+        effort: session.effort || null,
+        approvalPolicy: codexPolicy(session.permissionMode).approvalPolicy,
+        sandboxPolicy: codexSandboxPolicy(session)
       })
     } catch (e) {
       st.resolveTurn = null
@@ -461,6 +495,55 @@ export class CodexProvider implements AgentProvider {
       return
     }
     await done
+  }
+
+  private modelCache: ModelOption[] | null = null
+  private lastUsage: ProviderUsage | null = null
+  onUsage: (u: ProviderUsage) => void = () => {}
+
+  private snapshotToUsage(snap: { planType?: string | null; primary?: { usedPercent: number; windowDurationMins: number | null; resetsAt: number | null } | null; secondary?: { usedPercent: number; windowDurationMins: number | null; resetsAt: number | null } | null }): ProviderUsage {
+    const win = (w: { usedPercent: number; windowDurationMins: number | null; resetsAt: number | null } | null | undefined, fallback: string) =>
+      w
+        ? {
+            label: w.windowDurationMins ? (w.windowDurationMins >= 1440 ? `${Math.round(w.windowDurationMins / 1440)}-Tage-Fenster` : `${Math.round(w.windowDurationMins / 60)}-Stunden-Fenster`) : fallback,
+            usedPercent: Math.round(w.usedPercent),
+            resetsAt: w.resetsAt ? w.resetsAt * 1000 : undefined,
+            status: (w.usedPercent >= 100 ? 'rejected' : w.usedPercent >= 80 ? 'warning' : 'ok') as 'ok' | 'warning' | 'rejected'
+          }
+        : null
+    const windows = [win(snap.primary, 'Kurzes Fenster'), win(snap.secondary, 'Langes Fenster')].filter((x): x is NonNullable<typeof x> => !!x)
+    return { provider: 'codex', plan: snap.planType ?? undefined, windows, updatedAt: Date.now() }
+  }
+
+  async usage(): Promise<ProviderUsage> {
+    await this.ensureServer()
+    try {
+      const r = await this.request<{ rateLimits: Parameters<CodexProvider['snapshotToUsage']>[0] }>('account/rateLimits/read', {})
+      this.lastUsage = this.snapshotToUsage(r.rateLimits)
+    } catch (e) {
+      if (!this.lastUsage) return { provider: 'codex', windows: [], updatedAt: Date.now(), note: (e as Error).message }
+    }
+    return this.lastUsage!
+  }
+
+  async models(): Promise<ModelOption[]> {
+    if (this.modelCache) return this.modelCache
+    await this.ensureServer()
+    const r: { data: Array<{ id: string; model: string; displayName: string; description: string; hidden: boolean; isDefault: boolean; supportedReasoningEfforts: { reasoningEffort: string }[]; defaultReasoningEffort: string }> } =
+      await this.request('model/list', { limit: 100 })
+    this.modelCache = [
+      { id: '', label: 'Standard (Codex Einstellung)', efforts: [], isDefault: true },
+      ...r.data
+        .filter((m) => !m.hidden)
+        .map((m) => ({
+          id: m.model,
+          label: m.displayName || m.model,
+          description: m.description,
+          efforts: m.supportedReasoningEfforts.map((e) => e.reasoningEffort),
+          defaultEffort: m.defaultReasoningEffort
+        }))
+    ]
+    return this.modelCache
   }
 
   // ----------------------------------------------------------- history
@@ -516,6 +599,18 @@ export class CodexProvider implements AgentProvider {
       }
     }
     return { blocks, cwd: r.thread.cwd, title: r.thread.name || r.thread.preview.slice(0, 80), model: r.thread.model ?? undefined }
+  }
+
+  async fork(session: Session): Promise<string | null> {
+    if (!session.providerSessionId) return null
+    await this.ensureServer()
+    const r = await this.request<{ thread: { id: string } }>('thread/fork', {
+      threadId: session.providerSessionId,
+      cwd: session.cwd,
+      ...codexPolicy(session.permissionMode),
+      excludeTurns: true
+    })
+    return r.thread.id
   }
 
   async interrupt(sessionId: string): Promise<void> {

@@ -7,6 +7,9 @@ import { fixPath, scrubInheritedAgentEnv } from './core/env'
 
 scrubInheritedAgentEnv()
 fixPath()
+app.setName('Agent Desk')
+// Keep the data directory stable regardless of the display name.
+app.setPath('userData', join(app.getPath('appData'), 'agent-desk'))
 
 let core: CoreServer | null = null
 let win: BrowserWindow | null = null
@@ -37,6 +40,11 @@ function createWindow(): void {
 
 app.whenReady().then(async () => {
   const cfg = loadConfig()
+  // In development the binary is plain Electron; give the Dock our name and icon anyway.
+  if (process.platform === 'darwin' && !app.isPackaged) {
+    const icon = join(app.getAppPath(), 'build', 'icon.png')
+    if (existsSync(icon)) app.dock?.setIcon(icon)
+  }
   ipcMain.handle('bridge', () => ({ port: cfg.port, token: cfg.token, version: app.getVersion() }))
   ipcMain.handle('pickFolder', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })
