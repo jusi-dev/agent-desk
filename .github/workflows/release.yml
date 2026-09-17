@@ -19,8 +19,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      # Builds arm64 + x64 DMG/ZIP and uploads them to the GitHub Release for this tag.
-      - run: npx electron-vite build && npx electron-builder --mac --arm64 --x64 --publish always
+      - run: npx electron-vite build
+      - run: npx electron-builder --mac --arm64 --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Create GitHub release with DMG and ZIP files
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Agent Desk ${TAG#v}" --generate-notes
+          gh release upload "$TAG" dist/*.dmg dist/*.zip --clobber
