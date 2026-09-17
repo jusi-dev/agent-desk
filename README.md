@@ -88,6 +88,13 @@ Unterhaltung anbieterseitig geforkt (Codex `thread/fork`, Claude `resume` + `for
 ersten Prompt). Beim Wechsel des Agenten wird der bisherige Verlauf als Text (max. 40k Zeichen)
 dem ersten Prompt vorangestellt.
 
+## Rewind
+
+Beim Überfahren einer eigenen Nachricht erscheint links ein Zurück-Symbol. „Zurückspringen“ verwirft
+diese und alle späteren Nachrichten, legt den Text wieder ins Eingabefeld und setzt die Unterhaltung
+beim Anbieter zurück: Claude über `resumeSessionAt` (Transkript wird ab dort verzweigt), Codex über
+`thread/revert`. Dateiänderungen werden nicht rückgängig gemacht; dafür gibt es den Diff-Tab und Git.
+
 ## Kontingent und Kontext
 
 Die Balken unten in der Sidebar zeigen pro Anbieter das am stärksten belastete Limit und

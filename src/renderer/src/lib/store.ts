@@ -27,6 +27,8 @@ interface State {
   fsList: { path: string; dirs: string[]; isGitRepo: boolean; error?: string } | null
   dialog: 'none' | 'new' | 'remote' | 'import' | 'usage'
   lastError: string | null
+  drafts: Record<string, string>
+  setDraft(sessionId: string, text: string): void
 
   setClient(c: Client, isDesktop: boolean): void
   setConnection(s: State['connection']): void
@@ -61,6 +63,8 @@ export const useStore = create<State>((set, get) => ({
   fsList: null,
   dialog: 'none',
   lastError: null,
+  drafts: {},
+  setDraft: (sessionId, text) => set((st) => ({ drafts: { ...st.drafts, [sessionId]: text } })),
 
   setClient: (client, isDesktop) => set({ client, isDesktop }),
   setConnection: (connection) => set({ connection }),
@@ -158,6 +162,11 @@ export const useStore = create<State>((set, get) => ({
       case 'error':
         set({ lastError: msg.message })
         break
+      case 'session.rewound': {
+        if (msg.error) set({ lastError: msg.error })
+        else set({ drafts: { ...s.drafts, [msg.sessionId]: msg.text } })
+        break
+      }
       case 'notify': {
         // Desktop window: the main process shows native notifications. Browsers: Web Notifications when hidden.
         if (!s.isDesktop && document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {

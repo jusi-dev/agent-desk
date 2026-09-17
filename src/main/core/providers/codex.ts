@@ -310,6 +310,7 @@ export class CodexProvider implements AgentProvider {
     switch (n.method) {
       case 'turn/started': {
         t.turnId = (p.turn as Turn).id
+        t.sink.markTurn(t.turnId)
         break
       }
       case 'item/started': {
@@ -581,7 +582,7 @@ export class CodexProvider implements AgentProvider {
   /** Full transcript of a Codex thread converted to blocks. */
   async readThread(threadId: string): Promise<{ blocks: Block[]; cwd: string; title: string; model?: string }> {
     await this.ensureServer()
-    const r: { thread: { cwd: string; name: string | null; preview: string; model: string | null; turns: Array<{ items: ThreadItem[]; startedAt: number | null }> } } =
+    const r: { thread: { cwd: string; name: string | null; preview: string; model: string | null; turns: Array<{ id: string; items: ThreadItem[]; startedAt: number | null }> } } =
       await this.request('thread/read', { threadId, includeTurns: true })
     const blocks: Block[] = []
     for (const turn of r.thread.turns) {
@@ -590,7 +591,7 @@ export class CodexProvider implements AgentProvider {
         if (item.type === 'userMessage') {
           const i = item as Extract<ThreadItem, { type: 'userMessage' }>
           const text = i.content.map((c) => c.text ?? '').join('\n')
-          if (text.trim()) blocks.push({ kind: 'user', id: i.id, ts, text })
+          if (text.trim()) blocks.push({ kind: 'user', id: i.id, ts, text, rewindTo: turn.id })
         } else if (item.type === 'agentMessage') {
           const i = item as Extract<ThreadItem, { type: 'agentMessage' }>
           if (i.text.trim()) blocks.push({ kind: 'assistant', id: i.id, ts, text: i.text })
@@ -617,6 +618,27 @@ export class CodexProvider implements AgentProvider {
       excludeTurns: true
     })
     return r.thread.id
+  }
+
+  /** `thread/revert` drops the turn with this id and everything after it. */
+  async rewind(session: Session, rewindTo: string | undefined, droppedUserTurns: number): Promise<boolean> {
+    if (!session.providerSessionId) return true
+    const dummySink: SessionSink = { upsert: () => {}, delta: () => {}, patch: () => {}, askApproval: async () => 'deny', markTurn: () => {} }
+    await this.ensureThread(session, dummySink)
+    const threadId = this.bySession.get(session.id)!
+    let beforeTurnId = rewindTo
+    if (!beforeTurnId) {
+      // Older sessions carry no marker: the N-th user message from the end is the N-th turn from the end.
+      const r = await this.request<{ data: Array<{ id: string }> }>('thread/turns/list', {
+        threadId,
+        sortDirection: 'desc',
+        limit: Math.max(1, droppedUserTurns)
+      })
+      beforeTurnId = r.data[r.data.length - 1]?.id
+      if (!beforeTurnId) throw new Error('Keine Turns gefunden')
+    }
+    await this.request('thread/revert', { threadId, beforeTurnId })
+    return true
   }
 
   async interrupt(sessionId: string): Promise<void> {

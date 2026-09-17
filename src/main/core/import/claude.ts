@@ -122,6 +122,7 @@ export function loadClaudeSession(sessionId: string): { blocks: Block[]; cwd: st
   let cwd = ''
   let title = ''
   let model: string | undefined
+  let lastEntryUuid: string | undefined
   for (const l of lines) {
     if (l.cwd && !cwd) cwd = l.cwd
     if (l.type === 'custom-title' && l.customTitle) title = l.customTitle
@@ -130,7 +131,7 @@ export function loadClaudeSession(sessionId: string): { blocks: Block[]; cwd: st
     if (l.type === 'user' && l.message) {
       const c = l.message.content
       if (typeof c === 'string') {
-        if (c.trim()) blocks.push({ kind: 'user', id: l.uuid ?? String(blocks.length), ts, text: c })
+        if (c.trim()) blocks.push({ kind: 'user', id: l.uuid ?? String(blocks.length), ts, text: c, rewindTo: lastEntryUuid })
       } else if (Array.isArray(c)) {
         for (const part of c as Array<Record<string, unknown>>) {
           if (part.type === 'tool_result') {
@@ -141,11 +142,12 @@ export function loadClaudeSession(sessionId: string): { blocks: Block[]; cwd: st
             }
           } else if (part.type === 'text') {
             const text = String(part.text)
-            if (text.trim() && !text.startsWith('<')) blocks.push({ kind: 'user', id: `${l.uuid}-${blocks.length}`, ts, text })
+            if (text.trim() && !text.startsWith('<')) blocks.push({ kind: 'user', id: `${l.uuid}-${blocks.length}`, ts, text, rewindTo: lastEntryUuid })
           }
         }
       }
     } else if (l.type === 'assistant' && l.message) {
+      if (l.uuid) lastEntryUuid = l.uuid
       if (l.message.model) model = l.message.model
       const c = l.message.content
       if (!Array.isArray(c)) continue

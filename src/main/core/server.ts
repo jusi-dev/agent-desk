@@ -218,6 +218,35 @@ export class CoreServer {
         }
         return
       }
+      case 'session.rewind': {
+        const s = this.store.get(msg.sessionId)
+        if (!s) return
+        if (this.running.has(s.id)) {
+          this.send(ws, { t: 'session.rewound', sessionId: s.id, text: '', error: 'Session ist gerade beschäftigt' })
+          return
+        }
+        const blocks = this.store.getBlocks(s.id)
+        const idx = blocks.findIndex((b) => b.id === msg.blockId)
+        const target = blocks[idx]
+        if (idx < 0 || target.kind !== 'user') return
+        const dropped = blocks.slice(idx).filter((b) => b.kind === 'user').length
+        try {
+          await this.providers[s.provider].rewind(s, target.rewindTo, dropped)
+          if (s.provider === 'claude') {
+            // No marker means "before the first message": start a fresh conversation.
+            this.patchSession(s.id, target.rewindTo ? { resumeAt: target.rewindTo } : { providerSessionId: undefined, resumeAt: undefined, providerCheckpoint: undefined })
+          }
+          const kept = blocks.slice(0, idx)
+          kept.push({ kind: 'system', id: newId(), ts: Date.now(), level: 'info', text: `Zurückgesprungen: ${dropped} Nachricht(en) verworfen. Dateiänderungen bleiben bestehen.` })
+          this.store.setBlocks(s.id, kept)
+          this.broadcast({ t: 'session.blocks', sessionId: s.id, blocks: kept })
+          this.patchSession(s.id, { context: undefined })
+          this.send(ws, { t: 'session.rewound', sessionId: s.id, text: target.text })
+        } catch (e) {
+          this.send(ws, { t: 'session.rewound', sessionId: s.id, text: '', error: (e as Error).message })
+        }
+        return
+      }
       case 'session.archive':
         this.patchSession(msg.id, { archived: msg.archived })
         return
@@ -540,6 +569,11 @@ export class CoreServer {
       patch: (patch) => {
         this.patchSession(sessionId, patch)
       },
+      markTurn: (rewindTo) => {
+        const blocks = this.store.getBlocks(sessionId)
+        const last = [...blocks].reverse().find((b) => b.kind === 'user')
+        if (last && last.kind === 'user' && !last.rewindTo) this.upsertBlock(sessionId, { ...last, rewindTo })
+      },
       askApproval: (req) =>
         new Promise<ApprovalDecision>((resolve) => {
           const block: Block = {
@@ -565,7 +599,14 @@ export class CoreServer {
     if (!s) throw new Error('Session nicht gefunden')
     if (this.running.has(sessionId)) throw new Error('Session ist bereits beschäftigt')
     this.running.add(sessionId)
-    this.upsertBlock(sessionId, { kind: 'user', id: newId(), ts: Date.now(), text })
+    this.upsertBlock(sessionId, {
+      kind: 'user',
+      id: newId(),
+      ts: Date.now(),
+      text,
+      // Claude: the rewind point is the last assistant entry before this message (undefined = session start).
+      rewindTo: s.provider === 'claude' ? s.resumeAt || s.providerCheckpoint : undefined
+    })
     this.patchSession(sessionId, { status: 'running', lastPreview: text.slice(0, 80) })
     const sink = this.sinkFor(sessionId)
     try {

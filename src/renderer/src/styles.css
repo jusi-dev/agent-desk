@@ -410,3 +410,10 @@ body.dragging [data-drop] { pointer-events: auto; }
 .usage-mini .um-row { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--fg-3); }
 .usage-mini .bar { flex: 1; height: 4px; }
 .tunnel-main a { color: var(--accent); word-break: break-all; }
+
+/* rewind */
+.msg.user { align-items: flex-start; gap: 6px; }
+.user-actions { display: flex; align-items: center; opacity: 0; transition: opacity 0.12s; margin-top: 8px; }
+.msg.user:hover .user-actions, .user-actions:has(.rewind-confirm) { opacity: 1; }
+.rewind-confirm { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; max-width: 320px; }
+@media (max-width: 800px) { .user-actions { opacity: 1; } }

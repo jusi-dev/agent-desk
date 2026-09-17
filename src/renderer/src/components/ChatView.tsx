@@ -6,9 +6,16 @@ import { BlockView } from './Blocks'
 import { ComposerBar } from './ComposerBar'
 
 export function ChatView({ session }: { session: Session }) {
-  const { client, blocks } = useStore()
+  const { client, blocks, drafts, setDraft } = useStore()
   const list = blocks[session.id]
-  const [text, setText] = useState('')
+  const [text, setText] = useState(drafts[session.id] ?? '')
+  const draft = drafts[session.id]
+  useEffect(() => {
+    if (draft !== undefined) {
+      setText(draft)
+      setDraft(session.id, undefined as unknown as string)
+    }
+  }, [draft, session.id, setDraft])
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
 

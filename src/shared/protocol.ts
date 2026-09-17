@@ -30,6 +30,10 @@ export interface Session {
   pendingContext?: string
   /** Tokens currently in the model context and the model's window, updated after each turn. */
   context?: { used: number; window: number; updatedAt: number }
+  /** Claude: chain uuid to resume at on the next prompt (set by rewind). */
+  resumeAt?: string
+  /** Claude: uuid of the last assistant entry, the rewind point for the next user message. */
+  providerCheckpoint?: string
   status: SessionStatus
   createdAt: number
   updatedAt: number
@@ -59,7 +63,14 @@ export interface ImportCandidate {
 }
 
 export type Block =
-  | { kind: 'user'; id: string; ts: number; text: string }
+  | {
+      kind: 'user'
+      id: string
+      ts: number
+      text: string
+      /** Provider marker to rewind to the state before this message (Claude: chain uuid, Codex: turn id). */
+      rewindTo?: string
+    }
   | { kind: 'assistant'; id: string; ts: number; text: string; streaming?: boolean }
   | { kind: 'thinking'; id: string; ts: number; text: string; streaming?: boolean }
   | {
@@ -207,6 +218,7 @@ export type ClientMessage =
   | { t: 'session.rename'; id: string; title: string }
   | { t: 'session.settings'; id: string; model?: string | null; effort?: string | null; permissionMode?: string | null }
   | { t: 'session.fork'; req: string; input: ForkSessionInput }
+  | { t: 'session.rewind'; sessionId: string; blockId: string }
   | { t: 'session.archive'; id: string; archived: boolean }
   | { t: 'models.list' }
   | { t: 'prompt'; sessionId: string; text: string }
@@ -253,6 +265,7 @@ export type ServerMessage =
   | { t: 'providers.status'; statuses: ProviderStatus[] }
   | { t: 'models'; models: Record<Provider, ModelOption[]> }
   | { t: 'usage'; usage: ProviderUsage[] }
+  | { t: 'session.rewound'; sessionId: string; text: string; error?: string }
   | { t: 'notify'; sessionId: string; title: string; body: string; kind: 'done' | 'approval' | 'error' }
   | { t: 'error'; message: string }
 

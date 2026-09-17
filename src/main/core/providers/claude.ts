@@ -215,6 +215,7 @@ export class ClaudeProvider implements AgentProvider {
       allowDangerouslySkipPermissions: session.permissionMode === 'bypassPermissions' ? true : undefined,
       resume: session.providerSessionId,
       forkSession: session.pendingFork ? true : undefined,
+      resumeSessionAt: session.resumeAt || undefined,
       model: session.model || undefined,
       effort: (session.effort as Options['effort']) || undefined,
       settingSources: ['user', 'project', 'local'],
@@ -253,6 +254,7 @@ export class ClaudeProvider implements AgentProvider {
     let textBlock: Extract<Block, { kind: 'assistant' }> | null = null
     let thinkBlock: Extract<Block, { kind: 'thinking' }> | null = null
     const toolBlocks = new Map<string, Extract<Block, { kind: 'tool' }>>()
+    let lastAssistantUuid: string | undefined
     // content-block index -> kind, to route deltas
     const indexKind = new Map<number, 'text' | 'thinking' | 'tool'>()
 
@@ -275,7 +277,7 @@ export class ClaudeProvider implements AgentProvider {
         switch (msg.type) {
           case 'system': {
             if (msg.subtype === 'init') {
-              sink.patch({ providerSessionId: msg.session_id, model: session.model || undefined, pendingFork: undefined })
+              sink.patch({ providerSessionId: msg.session_id, model: session.model || undefined, pendingFork: undefined, resumeAt: undefined })
             } else if (msg.subtype === 'permission_denied') {
               sink.upsert({ kind: 'system', id: newId(), ts: Date.now(), level: 'warn', text: msg.message })
             }
@@ -311,6 +313,7 @@ export class ClaudeProvider implements AgentProvider {
             break
           }
           case 'assistant': {
+            lastAssistantUuid = msg.uuid
             // Authoritative content for the message: create tool blocks, fix up text.
             for (const c of msg.message.content) {
               if (c.type === 'tool_use') {
@@ -405,7 +408,16 @@ export class ClaudeProvider implements AgentProvider {
       }
     } finally {
       this.active.delete(session.id)
+      if (lastAssistantUuid) sink.patch({ providerCheckpoint: lastAssistantUuid })
     }
+  }
+
+  /** Claude Code branches the transcript: the next prompt resumes at the marker. */
+  async rewind(session: Session, rewindTo: string | undefined, _dropped: number, sink?: SessionSink): Promise<boolean> {
+    void sink
+    void session
+    void rewindTo
+    return true
   }
 
   /** Claude Code forks on the next prompt (`resume` + `forkSession`), so nothing to do now. */

@@ -8,6 +8,8 @@ export interface SessionSink {
   patch(patch: Partial<Session>): void
   /** Ask the user for an approval. Resolves with the user's decision. */
   askApproval(req: { requestId: string; title: string; detail: string; canAllowSession: boolean }): Promise<ApprovalDecision>
+  /** Attach the provider's rewind marker to the user message of the current turn. */
+  markTurn(rewindTo: string): void
 }
 
 export interface AgentProvider {
@@ -18,6 +20,8 @@ export interface AgentProvider {
   interrupt(sessionId: string): Promise<void>
   /** Provider-side fork of a conversation; returns the new provider session id (or null to fork lazily). */
   fork(session: Session): Promise<string | null>
+  /** Drop provider-side history from the given marker on. Returns false when unsupported. */
+  rewind(session: Session, rewindTo: string | undefined, droppedUserTurns: number): Promise<boolean>
   /** Release any resources tied to a session (thread handles, abort controllers). */
   dispose(sessionId: string): void
   shutdown(): Promise<void>

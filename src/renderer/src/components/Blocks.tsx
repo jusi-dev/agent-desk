@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Bot, Check, ChevronDown, ChevronRight, FileText, Globe, ListChecks, Pencil, Search, ShieldAlert, Terminal, Wrench, X } from 'lucide-react'
+import { Bot, Check, ChevronDown, ChevronRight, FileText, Globe, ListChecks, Pencil, RotateCcw, Search, ShieldAlert, Terminal, Wrench, X } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Block } from '@shared/protocol'
@@ -8,11 +8,7 @@ import { useStore } from '../lib/store'
 export function BlockView({ block, sessionId }: { block: Block; sessionId: string }) {
   switch (block.kind) {
     case 'user':
-      return (
-        <div className="msg user">
-          <div className="bubble">{block.text}</div>
-        </div>
-      )
+      return <UserBlock block={block} sessionId={sessionId} />
     case 'assistant':
       return (
         <div className="msg assistant">
@@ -41,6 +37,33 @@ export function BlockView({ block, sessionId }: { block: Block; sessionId: strin
     default:
       return null
   }
+}
+
+function UserBlock({ block, sessionId }: { block: Extract<Block, { kind: 'user' }>; sessionId: string }) {
+  const client = useStore((s) => s.client)
+  const [confirm, setConfirm] = useState(false)
+  return (
+    <div className="msg user">
+      <div className="user-actions">
+        {confirm ? (
+          <span className="rewind-confirm">
+            <span className="small">Hierher zurückspringen? Spätere Nachrichten werden verworfen.</span>
+            <button className="small primary" onClick={() => (client?.send({ t: 'session.rewind', sessionId, blockId: block.id }), setConfirm(false))}>
+              Zurückspringen
+            </button>
+            <button className="small ghost" onClick={() => setConfirm(false)}>
+              Abbrechen
+            </button>
+          </span>
+        ) : (
+          <button className="icon tiny rewind" title="Zu dieser Nachricht zurückspringen" onClick={() => setConfirm(true)}>
+            <RotateCcw size={13} />
+          </button>
+        )}
+      </div>
+      <div className="bubble">{block.text}</div>
+    </div>
+  )
 }
 
 function Collapsible({ label, body, muted, streaming }: { label: string; body: string; muted?: boolean; streaming?: boolean }) {
