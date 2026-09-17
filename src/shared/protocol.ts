@@ -70,6 +70,8 @@ export type Block =
       text: string
       /** Provider marker to rewind to the state before this message (Claude: chain uuid, Codex: turn id). */
       rewindTo?: string
+      /** Git commit object capturing the working tree right before this message. */
+      snapshot?: string
     }
   | { kind: 'assistant'; id: string; ts: number; text: string; streaming?: boolean }
   | { kind: 'thinking'; id: string; ts: number; text: string; streaming?: boolean }
@@ -218,7 +220,7 @@ export type ClientMessage =
   | { t: 'session.rename'; id: string; title: string }
   | { t: 'session.settings'; id: string; model?: string | null; effort?: string | null; permissionMode?: string | null }
   | { t: 'session.fork'; req: string; input: ForkSessionInput }
-  | { t: 'session.rewind'; sessionId: string; blockId: string }
+  | { t: 'session.rewind'; sessionId: string; blockId: string; restoreFiles: boolean }
   | { t: 'session.archive'; id: string; archived: boolean }
   | { t: 'models.list' }
   | { t: 'prompt'; sessionId: string; text: string }

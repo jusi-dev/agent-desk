@@ -27,6 +27,7 @@ import { ClaudeProvider } from './providers/claude'
 import { CodexProvider } from './providers/codex'
 import { loadClaudeSession, scanClaudeSessions } from './import/claude'
 import { TunnelManager } from './tunnel'
+import { dropSnapshots, restoreSnapshot, takeSnapshot } from './git/snapshot'
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -236,8 +237,19 @@ export class CoreServer {
             // No marker means "before the first message": start a fresh conversation.
             this.patchSession(s.id, target.rewindTo ? { resumeAt: target.rewindTo } : { providerSessionId: undefined, resumeAt: undefined, providerCheckpoint: undefined })
           }
+          let fileNote = 'Dateiänderungen bleiben bestehen.'
+          if (msg.restoreFiles && target.snapshot) {
+            try {
+              const r = await restoreSnapshot(s.cwd, target.snapshot)
+              fileNote = `Dateien zurückgesetzt (${r.restored} wiederhergestellt, ${r.deleted} entfernt).`
+            } catch (e) {
+              fileNote = `Dateien konnten nicht zurückgesetzt werden: ${(e as Error).message}`
+            }
+          } else if (msg.restoreFiles && !target.snapshot) {
+            fileNote = 'Kein Datei-Snapshot für diese Nachricht vorhanden.'
+          }
           const kept = blocks.slice(0, idx)
-          kept.push({ kind: 'system', id: newId(), ts: Date.now(), level: 'info', text: `Zurückgesprungen: ${dropped} Nachricht(en) verworfen. Dateiänderungen bleiben bestehen.` })
+          kept.push({ kind: 'system', id: newId(), ts: Date.now(), level: 'info', text: `Zurückgesprungen: ${dropped} Nachricht(en) verworfen. ${fileNote}` })
           this.store.setBlocks(s.id, kept)
           this.broadcast({ t: 'session.blocks', sessionId: s.id, blocks: kept })
           this.patchSession(s.id, { context: undefined })
@@ -549,6 +561,7 @@ export class CoreServer {
         this.approvals.delete(rid)
       }
     }
+    await dropSnapshots(s.cwd, s.id)
     if (removeWt && s.worktree) await removeWorktree(s.projectPath, s.worktree.path, s.worktree.branch)
     this.store.remove(id)
     this.broadcast({ t: 'session.removed', id })
@@ -599,13 +612,16 @@ export class CoreServer {
     if (!s) throw new Error('Session nicht gefunden')
     if (this.running.has(sessionId)) throw new Error('Session ist bereits beschäftigt')
     this.running.add(sessionId)
+    const userBlockId = newId()
+    const snapshot = (await takeSnapshot(s.cwd, s.id, userBlockId)) ?? undefined
     this.upsertBlock(sessionId, {
       kind: 'user',
-      id: newId(),
+      id: userBlockId,
       ts: Date.now(),
       text,
       // Claude: the rewind point is the last assistant entry before this message (undefined = session start).
-      rewindTo: s.provider === 'claude' ? s.resumeAt || s.providerCheckpoint : undefined
+      rewindTo: s.provider === 'claude' ? s.resumeAt || s.providerCheckpoint : undefined,
+      snapshot
     })
     this.patchSession(sessionId, { status: 'running', lastPreview: text.slice(0, 80) })
     const sink = this.sinkFor(sessionId)

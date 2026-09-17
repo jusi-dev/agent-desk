@@ -93,7 +93,10 @@ dem ersten Prompt vorangestellt.
 Beim Überfahren einer eigenen Nachricht erscheint links ein Zurück-Symbol. „Zurückspringen“ verwirft
 diese und alle späteren Nachrichten, legt den Text wieder ins Eingabefeld und setzt die Unterhaltung
 beim Anbieter zurück: Claude über `resumeSessionAt` (Transkript wird ab dort verzweigt), Codex über
-`thread/revert`. Dateiänderungen werden nicht rückgängig gemacht; dafür gibt es den Diff-Tab und Git.
+`thread/revert`. Mit „Dateiänderungen zurücksetzen“ wird zusätzlich das Arbeitsverzeichnis auf den
+Stand vor der Nachricht gebracht: vor jedem Prompt legt Agent Desk einen Git-Snapshot des
+Arbeitsverzeichnisses an (temporärer Index, Commit-Objekt unter `refs/agent-desk/<session>/<block>`,
+Branch und HEAD bleiben unberührt). Ignorierte Dateien sind nicht Teil des Snapshots.
 
 ## Kontingent und Kontext
 

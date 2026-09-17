@@ -417,3 +417,15 @@ body.dragging [data-drop] { pointer-events: auto; }
 .msg.user:hover .user-actions, .user-actions:has(.rewind-confirm) { opacity: 1; }
 .rewind-confirm { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; max-width: 320px; }
 @media (max-width: 800px) { .user-actions { opacity: 1; } }
+.check-inline { display: inline-flex; align-items: center; gap: 4px; }
+
+/* no horizontal overflow, ever */
+.chat-scroll { overflow-x: hidden; }
+.chat-scroll > * { min-width: 0; max-width: 100%; }
+.msg.user .bubble, .md, .sys, .approval-detail, .tool-body pre, .collapsible-body, .result { overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
+.msg.assistant .md { max-width: 100%; width: 100%; }
+.md table { display: block; max-width: 100%; overflow-x: auto; }
+.md pre, .md code { overflow-wrap: anywhere; }
+.msg.user { max-width: 100%; }
+.msg.user .bubble { max-width: calc(100% - 34px); }
+.md td, .md th { white-space: nowrap; overflow-wrap: normal; word-break: normal; }

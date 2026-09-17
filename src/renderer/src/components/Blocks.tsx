@@ -42,13 +42,21 @@ export function BlockView({ block, sessionId }: { block: Block; sessionId: strin
 function UserBlock({ block, sessionId }: { block: Extract<Block, { kind: 'user' }>; sessionId: string }) {
   const client = useStore((s) => s.client)
   const [confirm, setConfirm] = useState(false)
+  const [restoreFiles, setRestoreFiles] = useState(true)
   return (
     <div className="msg user">
       <div className="user-actions">
         {confirm ? (
           <span className="rewind-confirm">
             <span className="small">Hierher zurückspringen? Spätere Nachrichten werden verworfen.</span>
-            <button className="small primary" onClick={() => (client?.send({ t: 'session.rewind', sessionId, blockId: block.id }), setConfirm(false))}>
+            <label className="small check-inline" title={block.snapshot ? 'Arbeitsverzeichnis auf den Stand vor dieser Nachricht zurücksetzen' : 'Für diese Nachricht wurde kein Snapshot angelegt'}>
+              <input type="checkbox" disabled={!block.snapshot} checked={restoreFiles && !!block.snapshot} onChange={(e) => setRestoreFiles(e.target.checked)} />
+              Dateiänderungen zurücksetzen
+            </label>
+            <button
+              className="small primary"
+              onClick={() => (client?.send({ t: 'session.rewind', sessionId, blockId: block.id, restoreFiles: restoreFiles && !!block.snapshot }), setConfirm(false))}
+            >
               Zurückspringen
             </button>
             <button className="small ghost" onClick={() => setConfirm(false)}>
