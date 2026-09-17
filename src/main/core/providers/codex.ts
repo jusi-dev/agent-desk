@@ -408,7 +408,13 @@ export class CodexProvider implements AgentProvider {
         })
         break
       }
-      case 'thread/tokenUsage/updated':
+      case 'thread/tokenUsage/updated': {
+        const u = p.tokenUsage as { last: { inputTokens: number; cachedInputTokens: number; outputTokens: number }; modelContextWindow: number | null }
+        if (u?.last) {
+          t.sink.patch({ context: { used: u.last.inputTokens + u.last.outputTokens, window: u.modelContextWindow ?? 0, updatedAt: ts } })
+        }
+        break
+      }
       case 'thread/status/changed':
       case 'turn/diff/updated':
       case 'item/plan/delta':

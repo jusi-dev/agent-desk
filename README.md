@@ -42,12 +42,24 @@ npm run dist       # erzeugt dist/Agent Desk.app und .dmg (unsigniert)
 
 ## Fernsteuerung (Handy)
 
-1. In der Sidebar auf **📱 Remote** klicken.
-2. QR-Code mit dem Handy scannen (gleiches WLAN) oder eine der angezeigten URLs öffnen.
-   Die URL enthält das Zugriffs-Token einmalig im Fragment (`#token=…`); der Browser merkt es sich.
-3. Für den Zugriff von unterwegs Tailscale auf Mac und Handy installieren. Die 100.x-Adresse wird
-   dann automatisch als bevorzugte URL angezeigt. Der Server bindet nur an lokale Interfaces; ein
-   Port-Forwarding ins Internet ist nicht vorgesehen.
+1. In der Sidebar auf das Smartphone-Symbol klicken.
+2. QR-Code mit dem Handy scannen oder eine der angezeigten URLs öffnen. Die URL enthält das
+   Zugriffs-Token einmalig im Fragment (`#token=…`); der Browser merkt es sich.
+3. Ohne Port-Forwarding von unterwegs: im Dialog einen Tunnel starten.
+   - **Tailscale Serve**: HTTPS-URL im Tailnet (`https://<mac>.<tailnet>.ts.net`), Handy braucht die
+     Tailscale-App. Beim ersten Start muss Serve einmalig im Tailnet freigeschaltet werden; der
+     Link dazu erscheint im Dialog. Die Serve-Konfiguration bleibt bis „Stopp“ bestehen.
+   - **Cloudflare Tunnel** (`brew install cloudflared`): öffentliche `trycloudflare.com`-URL ohne Konto.
+   - **ngrok** (`brew install ngrok` + Authtoken): öffentliche URL.
+   Die App bindet nur lokale Interfaces; jede Verbindung braucht das Token. HTTPS über einen Tunnel ist
+   Voraussetzung für Web-Benachrichtigungen und „Zum Home-Bildschirm“ auf iOS.
+
+## Benachrichtigungen
+
+Wenn ein Agent fertig ist, eine Freigabe braucht oder ein Fehler auftritt, zeigt die Mac-App eine
+native Benachrichtigung (nur wenn das Fenster nicht im Vordergrund ist; Klick öffnet die Session).
+Remote-Browser erhalten Web-Notifications, sobald die Berechtigung erteilt wurde und der Tab im
+Hintergrund ist.
 
 Das Token liegt in `~/Library/Application Support/agent-desk/data/config.json` und kann dort
 geändert werden (App danach neu starten). `listenAll: false` beschränkt den Server auf 127.0.0.1.
@@ -76,11 +88,16 @@ Unterhaltung anbieterseitig geforkt (Codex `thread/fork`, Claude `resume` + `for
 ersten Prompt). Beim Wechsel des Agenten wird der bisherige Verlauf als Text (max. 40k Zeichen)
 dem ersten Prompt vorangestellt.
 
-## Kontingent
+## Kontingent und Kontext
 
-Das Tacho-Symbol in der Sidebar zeigt die Nutzung pro Anbieter: Codex über `account/rateLimits/read`
-und die `account/rateLimits/updated`-Notification, Claude über die `rate_limit_event`-Nachrichten
-des SDK (erscheinen nach dem ersten Prompt einer Session).
+Die Balken unten in der Sidebar zeigen pro Anbieter das am stärksten belastete Limit und
+aktualisieren sich alle 5 Minuten sowie bei Ereignissen; Klick öffnet die Details mit allen Fenstern.
+Claude: `GET /api/oauth/usage` mit dem gespeicherten Claude-Code-Login (5h, wöchentlich, wöchentlich
+pro Modell), Fallback auf die `rate_limit_event`-Nachrichten des SDK. Codex: `account/rateLimits/read`
+und `account/rateLimits/updated`.
+
+Unter dem Eingabefeld steht der aktuelle Kontextverbrauch der Session (Claude aus `usage` der letzten
+Antwort, Codex aus `thread/tokenUsage/updated`), daneben Modell, Effort-Regler und Berechtigungsmodus.
 
 ## Genehmigungen
 

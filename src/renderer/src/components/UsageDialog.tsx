@@ -35,10 +35,40 @@ export function UsageBars({ u }: { u: ProviderUsage }) {
   )
 }
 
+/** Compact gauges in the sidebar; refreshes every 5 minutes and on provider events. */
+export function UsageMini() {
+  const { client, usage, setDialog, connection } = useStore()
+  useEffect(() => {
+    if (connection !== 'open') return
+    client?.send({ t: 'usage.get' })
+    const id = setInterval(() => client?.send({ t: 'usage.get' }), 5 * 60_000)
+    return () => clearInterval(id)
+  }, [client, connection])
+  const rows = (['claude', 'codex'] as Provider[]).map((p) => ({ p, u: usage[p] }))
+  return (
+    <div className="usage-mini" onClick={() => setDialog('usage')} title="Kontingent anzeigen">
+      {rows.map(({ p, u }) => {
+        const worst = u?.windows.reduce<ProviderUsage['windows'][number] | null>((a, w) => (!a || w.usedPercent > a.usedPercent ? w : a), null)
+        return (
+          <div key={p} className="um-row">
+            <ProviderLogo provider={p} size={12} />
+            <div className="bar">
+              <div className={`fill ${worst?.status ?? 'ok'}`} style={{ width: `${Math.min(100, worst?.usedPercent ?? 0)}%` }} />
+            </div>
+            <span>{worst ? `${worst.usedPercent}%` : '–'}</span>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export function UsageDialog() {
   const { client, setDialog, usage } = useStore()
   useEffect(() => {
     client?.send({ t: 'usage.get' })
+    const id = setInterval(() => client?.send({ t: 'usage.get' }), 60_000)
+    return () => clearInterval(id)
   }, [client])
   const providers: Provider[] = ['claude', 'codex']
   return (

@@ -158,6 +158,17 @@ export const useStore = create<State>((set, get) => ({
       case 'error':
         set({ lastError: msg.message })
         break
+      case 'notify': {
+        // Desktop window: the main process shows native notifications. Browsers: Web Notifications when hidden.
+        if (!s.isDesktop && document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          const n = new Notification(msg.title, { body: msg.body, tag: msg.sessionId })
+          n.onclick = () => {
+            window.focus()
+            get().select(msg.sessionId)
+          }
+        }
+        break
+      }
       case 'session.created':
         if (msg.error) set({ lastError: msg.error })
         else if (msg.session) {

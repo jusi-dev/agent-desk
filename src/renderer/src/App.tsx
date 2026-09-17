@@ -26,6 +26,14 @@ export function App() {
       c.on((m) => useStore.getState().handle(m))
       useStore.getState().setClient(c, conn.isDesktop)
       c.connect()
+      window.agentDesk?.onOpenSession((id) => useStore.getState().select(id))
+      if (!conn.isDesktop && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        const ask = () => {
+          void Notification.requestPermission()
+          window.removeEventListener('pointerdown', ask)
+        }
+        window.addEventListener('pointerdown', ask)
+      }
     })
     return () => c?.close()
   }, [])

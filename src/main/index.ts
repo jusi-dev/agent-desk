@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { CoreServer } from './core/server'
@@ -53,6 +53,18 @@ app.whenReady().then(async () => {
 
   const rendererDir = join(import.meta.dirname, '../renderer')
   core = new CoreServer(existsSync(join(rendererDir, 'index.html')) ? rendererDir : null, app.getVersion())
+  core.onNotify = ({ title, body, sessionId }) => {
+    if (win?.isFocused()) return
+    if (!Notification.isSupported()) return
+    const n = new Notification({ title, body, silent: false })
+    n.on('click', () => {
+      if (!win) createWindow()
+      win?.show()
+      win?.focus()
+      win?.webContents.send('open-session', sessionId)
+    })
+    n.show()
+  }
   try {
     await core.listen()
   } catch (e) {

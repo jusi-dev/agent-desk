@@ -28,6 +28,8 @@ export interface Session {
   pendingFork?: boolean
   /** Cross-provider fork: transcript to prepend to the first prompt. */
   pendingContext?: string
+  /** Tokens currently in the model context and the model's window, updated after each turn. */
+  context?: { used: number; window: number; updatedAt: number }
   status: SessionStatus
   createdAt: number
   updatedAt: number
@@ -103,11 +105,26 @@ export interface DiffFile {
   diff: string
 }
 
+export type TunnelKind = 'tailscale' | 'cloudflare' | 'ngrok'
+
+export interface TunnelState {
+  kind: TunnelKind
+  available: boolean
+  status: 'stopped' | 'starting' | 'running' | 'error'
+  url?: string
+  detail?: string
+  /** Link the user has to open once (e.g. enable Serve in the tailnet admin). */
+  actionUrl?: string
+}
+
 export interface RemoteInfo {
   port: number
   token: string
   urls: string[]
   qrDataUrl?: string
+  tunnels: TunnelState[]
+  /** Preferred URL (tunnel if running, else Tailscale IP, else LAN). */
+  bestUrl?: string
 }
 
 export interface UsageWindow {
@@ -211,6 +228,8 @@ export type ClientMessage =
   | { t: 'remote.info' }
   | { t: 'providers.status' }
   | { t: 'usage.get' }
+  | { t: 'tunnel.start'; kind: TunnelKind }
+  | { t: 'tunnel.stop'; kind: TunnelKind }
 
 // ---- server -> client -------------------------------------------------------
 export type ServerMessage =
@@ -234,6 +253,7 @@ export type ServerMessage =
   | { t: 'providers.status'; statuses: ProviderStatus[] }
   | { t: 'models'; models: Record<Provider, ModelOption[]> }
   | { t: 'usage'; usage: ProviderUsage[] }
+  | { t: 'notify'; sessionId: string; title: string; body: string; kind: 'done' | 'approval' | 'error' }
   | { t: 'error'; message: string }
 
 export const DEFAULT_PORT = 47821

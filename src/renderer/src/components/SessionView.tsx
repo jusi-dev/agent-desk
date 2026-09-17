@@ -6,8 +6,6 @@ import { ChatView } from './ChatView'
 import { DiffView } from './DiffView'
 import { TerminalView } from './TerminalView'
 import { ProviderBadge } from './icons'
-import { ModelPicker } from './ModelPicker'
-import { PermissionPicker } from './PermissionPicker'
 import { ForkDialog } from './ForkDialog'
 
 export function SessionView({ session }: { session: Session }) {
@@ -24,8 +22,6 @@ export function SessionView({ session }: { session: Session }) {
     setEditing(false)
     if (title.trim() && title !== session.title) client?.send({ t: 'session.rename', id: session.id, title: title.trim() })
   }
-  const settings = (p: { model?: string; effort?: string; permissionMode?: string }) =>
-    client?.send({ t: 'session.settings', id: session.id, model: p.model ?? undefined, effort: p.effort ?? undefined, permissionMode: p.permissionMode ?? undefined })
 
   return (
     <div className="session" onClick={() => menu && setMenu(false)}>
@@ -58,15 +54,6 @@ export function SessionView({ session }: { session: Session }) {
             </button>
             {menu && (
               <div className="menu right" onClick={(e) => e.stopPropagation()}>
-                <div className="menu-title">Modell</div>
-                <div className="menu-pickers">
-                  <ModelPicker provider={session.provider} model={session.model} effort={session.effort} onChange={settings} />
-                </div>
-                <div className="menu-title">Berechtigungen</div>
-                <div className="menu-pickers">
-                  <PermissionPicker provider={session.provider} value={session.permissionMode} onChange={(permissionMode) => settings({ permissionMode })} />
-                </div>
-                <div className="menu-sep" />
                 <button onClick={() => (setEditing(true), setMenu(false))}>
                   <Pencil size={13} /> Umbenennen
                 </button>
@@ -91,10 +78,7 @@ export function SessionView({ session }: { session: Session }) {
               </button>
             ))}
           </nav>
-          <span className="head-pickers">
-            <ModelPicker provider={session.provider} model={session.model} effort={session.effort} onChange={settings} compact />
-            <PermissionPicker provider={session.provider} value={session.permissionMode} onChange={(permissionMode) => settings({ permissionMode })} compact />
-          </span>
+          {session.forkOf && <span className="dim small">Fork</span>}
         </div>
       </header>
       {confirmDelete && (

@@ -1,11 +1,41 @@
 import { query, type Options, type SDKMessage } from '@anthropic-ai/claude-agent-sdk'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
+
+interface ClaudeOAuth {
+  accessToken: string
+  expiresAt?: number
+  subscriptionType?: string
+  rateLimitTier?: string
+}
+
+/** Read-only access to the stored Claude Code login, used solely to query the user's own usage. */
+async function readClaudeOAuth(): Promise<ClaudeOAuth | null> {
+  if (process.env.CLAUDE_CODE_OAUTH_TOKEN) return { accessToken: process.env.CLAUDE_CODE_OAUTH_TOKEN }
+  let raw: string | null = null
+  const file = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), '.credentials.json')
+  if (existsSync(file)) raw = readFileSync(file, 'utf8')
+  else if (process.platform === 'darwin') {
+    try {
+      const { stdout } = await exec('security', ['find-generic-password', '-s', 'Claude Code-credentials', '-w'])
+      raw = stdout.trim()
+    } catch {
+      raw = null
+    }
+  }
+  if (!raw) return null
+  try {
+    const j = JSON.parse(raw) as { claudeAiOauth?: ClaudeOAuth }
+    return j.claudeAiOauth?.accessToken ? j.claudeAiOauth : null
+  } catch {
+    return null
+  }
+}
 
 /** macOS keeps the OAuth credentials in the Keychain, other platforms in ~/.claude/.credentials.json. */
 async function hasClaudeCredentials(): Promise<boolean> {
@@ -80,13 +110,58 @@ export class ClaudeProvider implements AgentProvider {
   private usageUpdatedAt = 0
   onUsage: (u: ProviderUsage) => void = () => {}
 
-  /** Latest rate-limit information seen on any query (claude.ai subscriptions only). */
-  usage(): ProviderUsage {
-    return {
+  private usageCache: { at: number; usage: ProviderUsage } | null = null
+
+  /**
+   * All limits of the claude.ai subscription, from the same endpoint Claude
+   * Code's `/usage` uses (GET /api/oauth/usage with the stored OAuth token).
+   * Falls back to the rate-limit events seen on queries when the token is
+   * unavailable or expired (we never refresh tokens ourselves).
+   */
+  async usage(force = false): Promise<ProviderUsage> {
+    if (!force && this.usageCache && Date.now() - this.usageCache.at < 60_000) return this.usageCache.usage
+    const fallback = (note: string): ProviderUsage => ({
       provider: 'claude',
       windows: [...this.usageWindows.values()],
-      updatedAt: this.usageUpdatedAt,
-      note: this.usageWindows.size ? undefined : 'Wird nach dem ersten Prompt aus den Rate-Limit-Events des SDK befüllt.'
+      updatedAt: this.usageUpdatedAt || Date.now(),
+      note: this.usageWindows.size ? undefined : note
+    })
+    const creds = await readClaudeOAuth()
+    if (!creds) return fallback('Kein OAuth-Login gefunden. Nach dem ersten Prompt werden Rate-Limit-Events angezeigt.')
+    if (creds.expiresAt && creds.expiresAt < Date.now()) return fallback('OAuth-Token abgelaufen; ein Prompt in Claude Code erneuert es.')
+    try {
+      const r = await fetch('https://api.anthropic.com/api/oauth/usage', {
+        headers: { Authorization: `Bearer ${creds.accessToken}`, 'anthropic-beta': 'oauth-2025-04-20' },
+        signal: AbortSignal.timeout(8000)
+      })
+      if (!r.ok) return fallback(`Usage-Endpoint antwortete mit ${r.status}`)
+      const j = (await r.json()) as {
+        limits?: Array<{ kind: string; group: string; percent: number; severity: string; resets_at: string | null; scope: { model?: { display_name?: string | null } | null; surface?: string | null } | null }>
+        five_hour?: { utilization: number; resets_at: string | null } | null
+        seven_day?: { utilization: number; resets_at: string | null } | null
+      }
+      const windows: UsageWindow[] = []
+      const status = (sev: string, pct: number): UsageWindow['status'] => (sev === 'critical' || pct >= 100 ? 'rejected' : sev === 'warning' || pct >= 80 ? 'warning' : 'ok')
+      if (j.limits?.length) {
+        for (const l of j.limits) {
+          const scope = l.scope?.model?.display_name
+          const label = l.kind === 'session' ? '5-Stunden-Fenster' : l.kind === 'weekly_all' ? 'Wöchentlich (alle Modelle)' : scope ? `Wöchentlich (${scope})` : l.kind
+          windows.push({ label, usedPercent: Math.round(l.percent), resetsAt: l.resets_at ? Date.parse(l.resets_at) : undefined, status: status(l.severity, l.percent) })
+        }
+      } else {
+        if (j.five_hour) windows.push({ label: '5-Stunden-Fenster', usedPercent: Math.round(j.five_hour.utilization), resetsAt: j.five_hour.resets_at ? Date.parse(j.five_hour.resets_at) : undefined, status: status('normal', j.five_hour.utilization) })
+        if (j.seven_day) windows.push({ label: 'Wöchentlich', usedPercent: Math.round(j.seven_day.utilization), resetsAt: j.seven_day.resets_at ? Date.parse(j.seven_day.resets_at) : undefined, status: status('normal', j.seven_day.utilization) })
+      }
+      const usage: ProviderUsage = {
+        provider: 'claude',
+        plan: creds.subscriptionType ? `${creds.subscriptionType}${creds.rateLimitTier?.includes('20x') ? ' 20x' : creds.rateLimitTier?.includes('5x') ? ' 5x' : ''}` : undefined,
+        windows,
+        updatedAt: Date.now()
+      }
+      this.usageCache = { at: Date.now(), usage }
+      return usage
+    } catch (e) {
+      return fallback(`Usage-Abfrage fehlgeschlagen: ${(e as Error).message}`)
     }
   }
 
@@ -293,12 +368,17 @@ export class ClaudeProvider implements AgentProvider {
               status: info.status === 'rejected' ? 'rejected' : info.status === 'allowed_warning' ? 'warning' : 'ok'
             })
             this.usageUpdatedAt = Date.now()
-            this.onUsage(this.usage())
+            void this.usage(true).then((u) => this.onUsage(u))
             break
           }
           case 'result': {
             finishStreaming()
             const usage = msg.usage
+            const mu = Object.values(msg.modelUsage ?? {})[0]
+            if (usage) {
+              const used = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
+              sink.patch({ context: { used, window: mu?.contextWindow ?? 200000, updatedAt: Date.now() } })
+            }
             sink.upsert({
               kind: 'result',
               id: newId(),

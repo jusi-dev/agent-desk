@@ -3,6 +3,7 @@ import { ArrowUp, Square } from 'lucide-react'
 import type { Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
 import { BlockView } from './Blocks'
+import { ComposerBar } from './ComposerBar'
 
 export function ChatView({ session }: { session: Session }) {
   const { client, blocks } = useStore()
@@ -45,6 +46,7 @@ export function ChatView({ session }: { session: Session }) {
         )}
         {list?.map((b) => <BlockView key={b.id} block={b} sessionId={session.id} />)}
       </div>
+      <div className="composer-wrap">
       <div className="composer">
         <textarea
           value={text}
@@ -67,6 +69,8 @@ export function ChatView({ session }: { session: Session }) {
             <ArrowUp size={17} />
           </button>
         )}
+      </div>
+      <ComposerBar session={session} />
       </div>
     </div>
   )

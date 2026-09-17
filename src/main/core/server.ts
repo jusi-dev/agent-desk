@@ -26,6 +26,7 @@ import { newId } from './providers/types'
 import { ClaudeProvider } from './providers/claude'
 import { CodexProvider } from './providers/codex'
 import { loadClaudeSession, scanClaudeSessions } from './import/claude'
+import { TunnelManager } from './tunnel'
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -75,6 +76,9 @@ export class CoreServer {
   private approvals = new Map<string, PendingApproval>() // requestId -> pending
   private running = new Set<string>()
   private version: string
+  private tunnels: TunnelManager
+  /** Host hook (Electron main) for native notifications. */
+  onNotify: (n: { sessionId: string; title: string; body: string; kind: 'done' | 'approval' | 'error' }) => void = () => {}
 
   constructor(
     private staticDir: string | null,
@@ -82,6 +86,10 @@ export class CoreServer {
   ) {
     this.version = version
     this.providers = { claude: this.claude, codex: this.codex }
+    this.tunnels = new TunnelManager(loadConfig().port)
+    this.tunnels.onChange = () => {
+      void this.remoteInfo().then((info) => this.broadcast({ t: 'remote.info', info }))
+    }
     this.claude.onUsage = (u) => this.broadcast({ t: 'usage', usage: [u] })
     this.codex.onUsage = (u) => this.broadcast({ t: 'usage', usage: [u] })
     this.terms = new TerminalManager(
@@ -114,6 +122,7 @@ export class CoreServer {
   }
 
   async close(): Promise<void> {
+    this.tunnels.stopAll()
     this.terms.killAll()
     this.store.flush()
     await Promise.all(Object.values(this.providers).map((p) => p.shutdown()))
@@ -212,8 +221,14 @@ export class CoreServer {
       case 'session.archive':
         this.patchSession(msg.id, { archived: msg.archived })
         return
+      case 'tunnel.start':
+        await this.tunnels.start(msg.kind)
+        return
+      case 'tunnel.stop':
+        await this.tunnels.stop(msg.kind)
+        return
       case 'usage.get': {
-        const usage = [this.claude.usage(), await this.codex.usage().catch((e) => ({ provider: 'codex' as const, windows: [], updatedAt: Date.now(), note: (e as Error).message }))]
+        const usage = [await this.claude.usage(), await this.codex.usage().catch((e) => ({ provider: 'codex' as const, windows: [], updatedAt: Date.now(), note: (e as Error).message }))]
         this.send(ws, { t: 'usage', usage })
         return
       }
@@ -540,6 +555,7 @@ export class CoreServer {
           this.approvals.set(req.requestId, { resolve, blockId: block.id })
           this.upsertBlock(sessionId, block)
           this.patchSession(sessionId, { status: 'waiting' })
+          this.notify(sessionId, 'approval', req.title, req.detail.split('\n')[0].slice(0, 120))
         })
     }
   }
@@ -560,12 +576,22 @@ export class CoreServer {
       }
       await this.providers[s.provider].prompt(this.store.get(sessionId)!, providerText, sink)
       this.patchSession(sessionId, { status: 'idle' })
+      const last = [...this.store.getBlocks(sessionId)].reverse().find((b) => b.kind === 'assistant' || b.kind === 'result')
+      const body = last?.kind === 'assistant' ? last.text.replace(/\s+/g, ' ').slice(0, 140) : last?.kind === 'result' && !last.ok ? `Fehler: ${last.text ?? ''}` : 'Fertig'
+      this.notify(sessionId, last?.kind === 'result' && !last.ok ? 'error' : 'done', `${s.title} ist fertig`, body)
     } catch (e) {
       sink.upsert({ kind: 'system', id: newId(), ts: Date.now(), level: 'error', text: (e as Error).message })
       this.patchSession(sessionId, { status: 'error' })
+      this.notify(sessionId, 'error', `${s.title}: Fehler`, (e as Error).message.slice(0, 140))
     } finally {
       this.running.delete(sessionId)
     }
+  }
+
+  private notify(sessionId: string, kind: 'done' | 'approval' | 'error', title: string, body: string): void {
+    const n = { sessionId, title, body, kind }
+    this.broadcast({ t: 'notify', ...n })
+    this.onNotify(n)
   }
 
   // ----------------------------------------------------------------- remote
@@ -581,7 +607,11 @@ export class CoreServer {
         else urls.push(url)
       }
     }
-    const qrDataUrl = urls[0] ? await QRCode.toDataURL(urls[0], { margin: 1, width: 240 }) : undefined
-    return { port: cfg.port, token: cfg.token, urls, qrDataUrl }
+    const tunnels = await this.tunnels.list()
+    const running = tunnels.find((t) => t.status === 'running' && t.url)
+    if (running?.url) urls.unshift(`${running.url}/#token=${cfg.token}`)
+    const bestUrl = urls[0]
+    const qrDataUrl = bestUrl ? await QRCode.toDataURL(bestUrl, { margin: 1, width: 240 }) : undefined
+    return { port: cfg.port, token: cfg.token, urls, qrDataUrl, tunnels, bestUrl }
   }
 }

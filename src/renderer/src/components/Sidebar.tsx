@@ -1,4 +1,6 @@
-import { useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { usePointerDrag } from '../lib/dnd'
+import { UsageMini } from './UsageDialog'
 import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Download, FolderPlus, Gauge, MoreHorizontal, Pencil, Plus, Smartphone, Trash2, X } from 'lucide-react'
 import { useStore } from '../lib/store'
 import type { Group, Session } from '@shared/protocol'
@@ -6,7 +8,11 @@ import { ProviderBadge } from './icons'
 
 export function Sidebar() {
   const { sessions, groups, activeId, select, setDialog, isDesktop, version, connection, client } = useStore()
-  const [dragOver, setDragOver] = useState<string | null>(null)
+  const onDropSession = useCallback((id: string, groupId: string | null) => client?.send({ t: 'session.move', id, groupId }), [client])
+  const { dragging, over: dragOver, onPointerDown } = usePointerDrag(onDropSession)
+  useEffect(() => {
+    document.body.classList.toggle('dragging', !!dragging)
+  }, [dragging])
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
@@ -34,20 +40,6 @@ export function Sidebar() {
     byProject.get(s.projectPath)!.push(s)
   }
 
-  const onDrop = (groupId: string | null) => (e: DragEvent) => {
-    e.preventDefault()
-    const id = e.dataTransfer.getData('text/session')
-    if (id) client?.send({ t: 'session.move', id, groupId })
-    setDragOver(null)
-  }
-  const dropProps = (key: string, groupId: string | null) => ({
-    onDragOver: (e: DragEvent) => {
-      e.preventDefault()
-      if (dragOver !== key) setDragOver(key)
-    },
-    onDragLeave: () => setDragOver(null),
-    onDrop: onDrop(groupId)
-  })
 
   const startRename = (g: Group) => {
     setRenaming(g.id)
@@ -63,8 +55,7 @@ export function Sidebar() {
     <div
       key={s.id}
       className={`session-item ${s.id === activeId ? 'active' : ''}`}
-      draggable
-      onDragStart={(e) => e.dataTransfer.setData('text/session', s.id)}
+      onPointerDown={onPointerDown(s.id, s.title)}
       onClick={() => select(s.id)}
       onContextMenu={(e) => {
         e.preventDefault()
@@ -155,7 +146,7 @@ export function Sidebar() {
         {groups.map((g) => {
           const list = grouped.get(g.id) ?? []
           return (
-            <div key={g.id} className={`group ${dragOver === g.id ? 'drag-over' : ''}`} {...dropProps(g.id, g.id)}>
+            <div key={g.id} className={`group ${dragOver === g.id ? 'drag-over' : ''}`} data-drop={g.id}>
               <div className="group-head">
                 <button className="group-toggle" onClick={() => client?.send({ t: 'group.toggle', id: g.id, collapsed: !g.collapsed })}>
                   {g.collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
@@ -190,7 +181,7 @@ export function Sidebar() {
             </div>
           )
         })}
-        <div className={`ungrouped ${dragOver === '__none__' ? 'drag-over' : ''}`} {...dropProps('__none__', null)}>
+        <div className={`ungrouped ${dragOver === '__none__' ? 'drag-over' : ''}`} data-drop="__none__">
           {[...byProject.entries()].map(([project, list]) => (
             <div key={project} className="group">
               <div className="group-title" title={project}>
@@ -215,6 +206,12 @@ export function Sidebar() {
           </div>
         )}
       </div>
+      {dragging && (
+        <div className="drag-ghost" style={{ left: dragging.x + 12, top: dragging.y + 8 }}>
+          {dragging.label}
+        </div>
+      )}
+      <UsageMini />
       <div className="sidebar-foot">
         <button className="ghost with-icon" title="Neue Gruppe" onClick={() => setNewGroup('')}>
           <FolderPlus size={15} />
