@@ -23,6 +23,9 @@ jobs:
       - run: npx electron-builder --mac --arm64 --x64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          # electron-builder must not touch GitHub itself; gh below creates the release.
+          GH_TOKEN: ""
+          GITHUB_TOKEN: ""
       - name: Create GitHub release with DMG and ZIP files
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -30,3 +33,4 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Agent Desk ${TAG#v}" --generate-notes
           gh release upload "$TAG" dist/*.dmg dist/*.zip --clobber
+          gh release edit "$TAG" --draft=false --latest
