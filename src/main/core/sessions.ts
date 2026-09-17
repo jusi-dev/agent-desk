@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Block, Group, Session } from '@shared/protocol'
 import { dataDir } from './config'
@@ -99,19 +100,42 @@ export class SessionStore {
   private scheduleFlush(key: string): void {
     this.dirty.add(key)
     if (this.timer) return
-    this.timer = setTimeout(() => this.flush(), 300)
+    // Session files reach several MB; write them rarely and off the event loop's hot path.
+    this.timer = setTimeout(() => void this.flushAsync(), 1500)
   }
 
+  private pathFor(key: string): string {
+    return key === '__groups__' ? join(dataDir(), 'groups.json') : key === '__index__' ? join(dataDir(), 'sessions.json') : join(this.dir, `${key}.json`)
+  }
+
+  private payloadFor(key: string): string | null {
+    if (key === '__groups__') return JSON.stringify(this.groups, null, 2)
+    if (key === '__index__') return JSON.stringify(this.list(), null, 2)
+    return this.blocks.has(key) ? JSON.stringify(this.blocks.get(key)) : null
+  }
+
+  private async flushAsync(): Promise<void> {
+    this.timer = null
+    const keys = [...this.dirty]
+    this.dirty.clear()
+    for (const key of keys) {
+      const payload = this.payloadFor(key)
+      if (payload === null) continue
+      try {
+        await writeFile(this.pathFor(key), payload)
+      } catch (e) {
+        console.error('persist failed', key, e)
+      }
+    }
+  }
+
+  /** Synchronous flush for shutdown. */
   flush(): void {
+    if (this.timer) clearTimeout(this.timer)
     this.timer = null
     for (const key of this.dirty) {
-      if (key === '__groups__') {
-        writeFileSync(join(dataDir(), 'groups.json'), JSON.stringify(this.groups, null, 2))
-      } else if (key === '__index__') {
-        writeFileSync(join(dataDir(), 'sessions.json'), JSON.stringify(this.list(), null, 2))
-      } else if (this.blocks.has(key)) {
-        writeFileSync(join(this.dir, `${key}.json`), JSON.stringify(this.blocks.get(key)))
-      }
+      const payload = this.payloadFor(key)
+      if (payload !== null) writeFileSync(this.pathFor(key), payload)
     }
     this.dirty.clear()
   }

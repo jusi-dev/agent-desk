@@ -40,6 +40,25 @@ interface State {
   clearError(): void
 }
 
+// Streaming deltas arrive many times per second; apply them in batches to keep React work low.
+const pendingDeltas = new Map<string, Map<string, string>>()
+let deltaTimer: ReturnType<typeof setTimeout> | null = null
+function flushDeltas(): void {
+  deltaTimer = null
+  const s = useStore.getState()
+  const blocks = { ...s.blocks }
+  for (const [sessionId, per] of pendingDeltas) {
+    const list = blocks[sessionId]
+    if (!list) continue
+    blocks[sessionId] = list.map((b) => {
+      const d = per.get(b.id)
+      return d && (b.kind === 'assistant' || b.kind === 'thinking') ? { ...b, text: b.text + d } : b
+    })
+  }
+  pendingDeltas.clear()
+  useStore.setState({ blocks })
+}
+
 export const useStore = create<State>((set, get) => ({
   client: null,
   connection: 'connecting',
@@ -123,25 +142,22 @@ export const useStore = create<State>((set, get) => ({
       case 'session.blocks':
         set({ blocks: { ...s.blocks, [msg.sessionId]: msg.blocks } })
         break
+      case 'block.delta': {
+        if (!s.blocks[msg.sessionId]) break
+        let per = pendingDeltas.get(msg.sessionId)
+        if (!per) pendingDeltas.set(msg.sessionId, (per = new Map()))
+        per.set(msg.blockId, (per.get(msg.blockId) ?? '') + msg.delta)
+        if (!deltaTimer) deltaTimer = setTimeout(flushDeltas, 50)
+        break
+      }
       case 'block.upsert': {
+        // An upsert carries the full text: drop any queued deltas for that block.
+        pendingDeltas.get(msg.sessionId)?.delete(msg.block.id)
         const list = s.blocks[msg.sessionId]
         if (!list) break
         const i = list.findIndex((b) => b.id === msg.block.id)
         const next = i >= 0 ? list.map((b, j) => (j === i ? msg.block : b)) : [...list, msg.block]
         set({ blocks: { ...s.blocks, [msg.sessionId]: next } })
-        break
-      }
-      case 'block.delta': {
-        const list = s.blocks[msg.sessionId]
-        if (!list) break
-        set({
-          blocks: {
-            ...s.blocks,
-            [msg.sessionId]: list.map((b) =>
-              b.id === msg.blockId && (b.kind === 'assistant' || b.kind === 'thinking') ? { ...b, text: b.text + msg.delta } : b
-            )
-          }
-        })
         break
       }
       case 'diff':

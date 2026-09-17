@@ -16,6 +16,12 @@ export function Sidebar() {
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
+  const [renamingSession, setRenamingSession] = useState<string | null>(null)
+  const [sessionName, setSessionName] = useState('')
+  const commitSessionRename = () => {
+    if (renamingSession && sessionName.trim()) client?.send({ t: 'session.rename', id: renamingSession, title: sessionName.trim() })
+    setRenamingSession(null)
+  }
   const [newGroup, setNewGroup] = useState<string | null>(null)
   const [showArchive, setShowArchive] = useState(false)
   const archived = sessions.filter((s) => s.archived)
@@ -63,8 +69,21 @@ export function Sidebar() {
       }}
     >
       <ProviderBadge provider={s.provider} />
-      <span className="session-title">
-        <span className="t">{s.title}</span>
+      <span className="session-title" onDoubleClick={() => (setRenamingSession(s.id), setSessionName(s.title))}>
+        {renamingSession === s.id ? (
+          <input
+            className="input inline"
+            value={sessionName}
+            autoFocus
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            onChange={(e) => setSessionName(e.target.value)}
+            onBlur={commitSessionRename}
+            onKeyDown={(e) => (e.key === 'Enter' ? commitSessionRename() : e.key === 'Escape' ? setRenamingSession(null) : null)}
+          />
+        ) : (
+          <span className="t">{s.title}</span>
+        )}
         <span className="p">{s.worktree ? s.worktree.branch : s.lastPreview ?? ''}</span>
       </span>
       <span className={`dot ${s.status}`} />
@@ -89,6 +108,9 @@ export function Sidebar() {
             Keine Gruppe
           </button>
           <div className="menu-sep" />
+          <button onClick={() => (setRenamingSession(s.id), setSessionName(s.title), setMenuFor(null))}>
+            <Pencil size={13} /> Umbenennen
+          </button>
           <button onClick={() => (client?.send({ t: 'session.archive', id: s.id, archived: !s.archived }), setMenuFor(null))}>
             {s.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />} {s.archived ? 'Wiederherstellen' : 'Archivieren'}
           </button>

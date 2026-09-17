@@ -116,7 +116,7 @@ select.input { appearance: none; padding-right: 26px; }
 .ungrouped { border-radius: 10px; min-height: 40px; }
 .group-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--fg-3); padding: 12px 10px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group-head { display: flex; align-items: center; padding: 6px 4px 2px 2px; }
-.group-head .icon { opacity: 0; }
+.group-head .icon { opacity: 0.55; }
 .group-head:hover .icon { opacity: 1; }
 .group-toggle { flex: 1; min-width: 0; background: transparent; padding: 3px 6px; justify-content: flex-start; color: var(--fg-2); font-size: 12.5px; font-weight: 600; }
 .group-toggle:hover { background: transparent; color: var(--fg); }
@@ -429,3 +429,7 @@ body.dragging [data-drop] { pointer-events: auto; }
 .msg.user { max-width: 100%; }
 .msg.user .bubble { max-width: calc(100% - 34px); }
 .md td, .md th { white-space: nowrap; overflow-wrap: normal; word-break: normal; }
+
+/* clickable overlays inside window-drag regions */
+.menu, .popover, .head-menu-wrap, .session-item, .group-head, .sidebar-list, .sidebar-foot, .usage-mini { -webkit-app-region: no-drag; }
+.load-more { align-self: center; }

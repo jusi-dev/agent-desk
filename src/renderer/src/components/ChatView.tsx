@@ -9,6 +9,7 @@ export function ChatView({ session }: { session: Session }) {
   const { client, blocks, drafts, setDraft } = useStore()
   const list = blocks[session.id]
   const [text, setText] = useState(drafts[session.id] ?? '')
+  const [limit, setLimit] = useState(120)
   const draft = drafts[session.id]
   useEffect(() => {
     if (draft !== undefined) {
@@ -51,7 +52,12 @@ export function ChatView({ session }: { session: Session }) {
             Beschreibe, was gemacht werden soll.
           </div>
         )}
-        {list?.map((b) => <BlockView key={b.id} block={b} sessionId={session.id} />)}
+        {list && list.length > limit && (
+          <button className="ghost small load-more" onClick={() => setLimit(limit + 200)}>
+            {list.length - limit} ältere Nachrichten anzeigen
+          </button>
+        )}
+        {list?.slice(-limit).map((b) => <BlockView key={b.id} block={b} sessionId={session.id} />)}
       </div>
       <div className="composer-wrap">
       <div className="composer">

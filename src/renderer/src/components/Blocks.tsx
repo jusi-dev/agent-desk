@@ -1,11 +1,11 @@
-import { useState, type ReactNode } from 'react'
+import { memo, useState, type ReactNode } from 'react'
 import { Bot, Check, ChevronDown, ChevronRight, FileText, Globe, ListChecks, Pencil, RotateCcw, Search, ShieldAlert, Terminal, Wrench, X } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Block } from '@shared/protocol'
 import { useStore } from '../lib/store'
 
-export function BlockView({ block, sessionId }: { block: Block; sessionId: string }) {
+export const BlockView = memo(function BlockView({ block, sessionId }: { block: Block; sessionId: string }) {
   switch (block.kind) {
     case 'user':
       return <UserBlock block={block} sessionId={sessionId} />
@@ -37,7 +37,7 @@ export function BlockView({ block, sessionId }: { block: Block; sessionId: strin
     default:
       return null
   }
-}
+})
 
 function UserBlock({ block, sessionId }: { block: Extract<Block, { kind: 'user' }>; sessionId: string }) {
   const client = useStore((s) => s.client)
