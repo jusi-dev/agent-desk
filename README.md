@@ -1,0 +1,73 @@
+# Agent Desk
+
+Eine macOS-App (Electron + React + TypeScript), die **Claude Code** und **Codex** mit deinen
+eigenen Subscriptions in einer Chat-Oberfläche im Stil von Claude Desktop vereint, inklusive
+Git-Worktrees pro Session, Diff-Ansicht, integriertem Terminal und Fernsteuerung vom Handy.
+
+## Architektur
+
+```
+Electron main (src/main)
+ ├─ core/server.ts      HTTP + WebSocket-Hub auf Port 47821 (0.0.0.0), Token-geschützt
+ ├─ core/providers/
+ │   ├─ claude.ts       @anthropic-ai/claude-agent-sdk → spawnt dein installiertes `claude`
+ │   └─ codex.ts        `codex app-server` (JSON-RPC 2.0 über stdio), ein Prozess für alle Threads
+ ├─ core/git/worktree.ts  git worktree add/remove, Diff-Sammlung
+ ├─ core/terminal.ts    node-pty, eine Shell pro Session
+ └─ core/sessions.ts    Persistenz (userData/data/sessions.json + sessions/<id>.json)
+Renderer (src/renderer)  React + zustand, spricht NUR WebSocket → identische UI im Electron-Fenster
+                          und im Handy-Browser
+```
+
+Der Electron-Renderer und der Handy-Browser sind gleichberechtigte Clients desselben Servers.
+Deshalb funktioniert alles, was am Mac geht, auch remote: Sessions anlegen, Prompts senden,
+Genehmigungen erteilen, Diffs lesen, Terminal benutzen.
+
+## Voraussetzungen
+
+- Node 20+ (getestet mit 24)
+- `claude` CLI installiert und eingeloggt: im Terminal `claude` starten und `/login` ausführen
+- `codex` CLI installiert und eingeloggt: `npm i -g @openai/codex && codex login`
+- git
+
+## Entwicklung
+
+```bash
+npm install
+npm run dev        # Electron mit Vite-HMR (Remote-Zugriff braucht einen Build, siehe unten)
+npm run build      # baut out/
+npm start          # startet den Build (inkl. Remote-Zugriff)
+npm run dist       # erzeugt dist/Agent Desk.app und .dmg (unsigniert)
+```
+
+## Fernsteuerung (Handy)
+
+1. In der Sidebar auf **📱 Remote** klicken.
+2. QR-Code mit dem Handy scannen (gleiches WLAN) oder eine der angezeigten URLs öffnen.
+   Die URL enthält das Zugriffs-Token einmalig im Fragment (`#token=…`); der Browser merkt es sich.
+3. Für den Zugriff von unterwegs Tailscale auf Mac und Handy installieren. Die 100.x-Adresse wird
+   dann automatisch als bevorzugte URL angezeigt. Der Server bindet nur an lokale Interfaces; ein
+   Port-Forwarding ins Internet ist nicht vorgesehen.
+
+Das Token liegt in `~/Library/Application Support/agent-desk/data/config.json` und kann dort
+geändert werden (App danach neu starten). `listenAll: false` beschränkt den Server auf 127.0.0.1.
+
+## Genehmigungen
+
+Beide Agenten laufen mit ihrem Standard-Sicherheitsmodus:
+
+- Claude Code: `permissionMode: default`, jede nicht per Settings erlaubte Tool-Nutzung wird als
+  Genehmigungskarte im Chat angezeigt („Immer in dieser Session“ legt eine Session-Regel an).
+- Codex: `approvalPolicy: on-request`, `sandbox: workspace-write`; Befehls- und Dateiänderungs-
+  Anfragen erscheinen als Genehmigungskarte.
+
+## Worktrees
+
+Mit aktivierter Option legt jede Session einen Branch `agent-desk/<slug>` und einen Worktree unter
+`~/.agent-desk/worktrees/<repo>/<slug>` an. Beim Löschen der Session kann beides mit entfernt werden.
+
+## Umgebungsvariablen
+
+- `AGENT_DESK_CLAUDE_BIN` / `AGENT_DESK_CODEX_BIN`: Pfad zum jeweiligen CLI erzwingen.
+- Beim Start wird der PATH der Login-Shell übernommen, damit die App auch aus dem Finder heraus
+  `claude`, `codex` und `git` findet.

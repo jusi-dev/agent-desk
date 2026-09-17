@@ -1,0 +1,72 @@
+import { useEffect, useRef, useState } from 'react'
+import type { Session } from '@shared/protocol'
+import { useStore } from '../lib/store'
+import { BlockView } from './Blocks'
+
+export function ChatView({ session }: { session: Session }) {
+  const { client, blocks } = useStore()
+  const list = blocks[session.id]
+  const [text, setText] = useState('')
+  const scroller = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
+
+  useEffect(() => {
+    const el = scroller.current
+    if (el && stick.current) el.scrollTop = el.scrollHeight
+  }, [list])
+
+  const onScroll = () => {
+    const el = scroller.current
+    if (!el) return
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+  }
+
+  const send = () => {
+    const t = text.trim()
+    if (!t || !client) return
+    client.send({ t: 'prompt', sessionId: session.id, text: t })
+    setText('')
+    stick.current = true
+  }
+
+  const busy = session.status === 'running' || session.status === 'waiting'
+
+  return (
+    <div className="chat">
+      <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
+        {!list && <div className="dim pad">Lade…</div>}
+        {list?.length === 0 && (
+          <div className="dim pad center">
+            Neue {session.provider === 'claude' ? 'Claude Code' : 'Codex'}-Session in <code>{session.cwd}</code>.
+            <br />
+            Beschreibe, was gemacht werden soll.
+          </div>
+        )}
+        {list?.map((b) => <BlockView key={b.id} block={b} sessionId={session.id} />)}
+      </div>
+      <div className="composer">
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={busy ? 'Nachricht wird nach dem aktuellen Schritt gesendet…' : 'Was soll der Agent tun?'}
+          rows={Math.min(8, Math.max(1, text.split('\n').length))}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              send()
+            }
+          }}
+        />
+        {busy ? (
+          <button className="stop" onClick={() => client?.send({ t: 'interrupt', sessionId: session.id })} title="Stop">
+            ■
+          </button>
+        ) : (
+          <button className="primary send" onClick={send} disabled={!text.trim()} title="Senden (Enter)">
+            ↑
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}

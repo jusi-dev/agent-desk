@@ -1,0 +1,52 @@
+import { app } from 'electron'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { DEFAULT_PORT } from '@shared/protocol'
+
+export interface AppConfig {
+  port: number
+  token: string
+  recentProjects: string[]
+  /** Bind to all interfaces so phones on the LAN / Tailscale can reach the app. */
+  listenAll: boolean
+}
+
+export function dataDir(): string {
+  const dir = join(app.getPath('userData'), 'data')
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+const file = () => join(dataDir(), 'config.json')
+
+let cached: AppConfig | null = null
+
+export function loadConfig(): AppConfig {
+  if (cached) return cached
+  let cfg: Partial<AppConfig> = {}
+  try {
+    if (existsSync(file())) cfg = JSON.parse(readFileSync(file(), 'utf8'))
+  } catch {
+    cfg = {}
+  }
+  cached = {
+    port: cfg.port ?? DEFAULT_PORT,
+    token: cfg.token ?? randomBytes(24).toString('base64url'),
+    recentProjects: cfg.recentProjects ?? [],
+    listenAll: cfg.listenAll ?? true
+  }
+  saveConfig(cached)
+  return cached
+}
+
+export function saveConfig(cfg: AppConfig): void {
+  cached = cfg
+  writeFileSync(file(), JSON.stringify(cfg, null, 2))
+}
+
+export function rememberProject(path: string): void {
+  const cfg = loadConfig()
+  cfg.recentProjects = [path, ...cfg.recentProjects.filter((p) => p !== path)].slice(0, 20)
+  saveConfig(cfg)
+}

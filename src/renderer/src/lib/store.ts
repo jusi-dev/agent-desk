@@ -1,0 +1,142 @@
+import { create } from 'zustand'
+import type { Block, DiffFile, ProviderStatus, RemoteInfo, ServerMessage, Session } from '@shared/protocol'
+import type { Client } from './ws'
+
+export type Tab = 'chat' | 'diff' | 'terminal'
+
+interface State {
+  client: Client | null
+  connection: 'connecting' | 'open' | 'closed' | 'unauthorized'
+  isDesktop: boolean
+  version: string
+  sessions: Session[]
+  activeId: string | null
+  blocks: Record<string, Block[]>
+  diffs: Record<string, { files: DiffFile[]; error?: string; loadedAt: number }>
+  tab: Tab
+  sidebarOpen: boolean
+  remote: RemoteInfo | null
+  providers: ProviderStatus[]
+  projects: { recent: string[]; home: string }
+  fsList: { path: string; dirs: string[]; isGitRepo: boolean; error?: string } | null
+  dialog: 'none' | 'new' | 'remote'
+  lastError: string | null
+
+  setClient(c: Client, isDesktop: boolean): void
+  setConnection(s: State['connection']): void
+  handle(msg: ServerMessage): void
+  select(id: string | null): void
+  setTab(t: Tab): void
+  setSidebar(open: boolean): void
+  setDialog(d: State['dialog']): void
+  clearError(): void
+}
+
+export const useStore = create<State>((set, get) => ({
+  client: null,
+  connection: 'connecting',
+  isDesktop: false,
+  version: '',
+  sessions: [],
+  activeId: localStorage.getItem('agentDesk.active'),
+  blocks: {},
+  diffs: {},
+  tab: 'chat',
+  sidebarOpen: window.innerWidth > 800,
+  remote: null,
+  providers: [],
+  projects: { recent: [], home: '' },
+  fsList: null,
+  dialog: 'none',
+  lastError: null,
+
+  setClient: (client, isDesktop) => set({ client, isDesktop }),
+  setConnection: (connection) => set({ connection }),
+  select: (id) => {
+    if (id) localStorage.setItem('agentDesk.active', id)
+    else localStorage.removeItem('agentDesk.active')
+    set({ activeId: id, tab: 'chat', sidebarOpen: window.innerWidth > 800 ? get().sidebarOpen : false })
+    if (id && !get().blocks[id]) get().client?.send({ t: 'session.open', id })
+  },
+  setTab: (tab) => set({ tab }),
+  setSidebar: (sidebarOpen) => set({ sidebarOpen }),
+  setDialog: (dialog) => set({ dialog }),
+  clearError: () => set({ lastError: null }),
+
+  handle: (msg) => {
+    const s = get()
+    switch (msg.t) {
+      case 'hello': {
+        set({ sessions: msg.sessions, version: msg.version })
+        const active = s.activeId && msg.sessions.some((x) => x.id === s.activeId) ? s.activeId : msg.sessions[0]?.id ?? null
+        set({ activeId: active, blocks: {} })
+        if (active) s.client?.send({ t: 'session.open', id: active })
+        break
+      }
+      case 'sessions':
+        set({ sessions: msg.sessions })
+        break
+      case 'session.update':
+        set({ sessions: s.sessions.map((x) => (x.id === msg.session.id ? msg.session : x)) })
+        break
+      case 'session.removed': {
+        const sessions = s.sessions.filter((x) => x.id !== msg.id)
+        const { [msg.id]: _drop, ...blocks } = s.blocks
+        set({ sessions, blocks, activeId: s.activeId === msg.id ? sessions[0]?.id ?? null : s.activeId })
+        if (s.activeId === msg.id && sessions[0]) s.client?.send({ t: 'session.open', id: sessions[0].id })
+        break
+      }
+      case 'session.blocks':
+        set({ blocks: { ...s.blocks, [msg.sessionId]: msg.blocks } })
+        break
+      case 'block.upsert': {
+        const list = s.blocks[msg.sessionId]
+        if (!list) break
+        const i = list.findIndex((b) => b.id === msg.block.id)
+        const next = i >= 0 ? list.map((b, j) => (j === i ? msg.block : b)) : [...list, msg.block]
+        set({ blocks: { ...s.blocks, [msg.sessionId]: next } })
+        break
+      }
+      case 'block.delta': {
+        const list = s.blocks[msg.sessionId]
+        if (!list) break
+        set({
+          blocks: {
+            ...s.blocks,
+            [msg.sessionId]: list.map((b) =>
+              b.id === msg.blockId && (b.kind === 'assistant' || b.kind === 'thinking') ? { ...b, text: b.text + msg.delta } : b
+            )
+          }
+        })
+        break
+      }
+      case 'diff':
+        set({ diffs: { ...s.diffs, [msg.sessionId]: { files: msg.files, error: msg.error, loadedAt: Date.now() } } })
+        break
+      case 'remote.info':
+        set({ remote: msg.info })
+        break
+      case 'providers.status':
+        set({ providers: msg.statuses })
+        break
+      case 'projects':
+        set({ projects: { recent: msg.recent, home: msg.home } })
+        break
+      case 'fs.list':
+        set({ fsList: msg })
+        break
+      case 'error':
+        set({ lastError: msg.message })
+        break
+      case 'session.created':
+        if (msg.error) set({ lastError: msg.error })
+        else if (msg.session) {
+          set({ sessions: [msg.session, ...s.sessions.filter((x) => x.id !== msg.session!.id)], dialog: 'none' })
+          get().select(msg.session.id)
+        }
+        break
+      default:
+        break
+    }
+  }
+}))

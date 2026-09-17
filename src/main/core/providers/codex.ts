@@ -1,0 +1,489 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { createInterface } from 'node:readline'
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { Block, ProviderStatus, Session } from '@shared/protocol'
+import { type AgentProvider, type SessionSink, newId } from './types'
+import { findBin } from '../env'
+
+// Minimal hand-written subset of the Codex app-server v2 protocol
+// (generated with `codex app-server generate-ts`, codex-cli 0.154).
+type ThreadItem =
+  | { type: 'userMessage'; id: string }
+  | { type: 'agentMessage'; id: string; text: string; phase: string | null }
+  | { type: 'reasoning'; id: string; summary: string[]; content: string[] }
+  | { type: 'plan'; id: string; text: string }
+  | {
+      type: 'commandExecution'
+      id: string
+      command: string
+      cwd: string
+      status: 'inProgress' | 'completed' | 'failed' | 'declined'
+      aggregatedOutput: string | null
+      exitCode: number | null
+    }
+  | {
+      type: 'fileChange'
+      id: string
+      changes: { path: string; kind: { type: 'add' | 'delete' | 'update' }; diff: string }[]
+      status: 'inProgress' | 'completed' | 'failed' | 'declined'
+    }
+  | { type: 'mcpToolCall'; id: string; server: string; tool: string; status: string; arguments: unknown; result: unknown; error: unknown }
+  | { type: 'webSearch'; id: string; query?: string }
+  | { type: 'contextCompaction'; id: string }
+  | { type: string; id: string }
+
+interface Turn {
+  id: string
+  status: 'completed' | 'interrupted' | 'failed' | 'inProgress'
+  error: { message: string } | null
+  durationMs: number | null
+}
+
+interface RpcRequest { id: number; method: string; params?: unknown }
+interface RpcResponse { id: number; result?: unknown; error?: { code: number; message: string } }
+interface RpcNotification { method: string; params?: unknown }
+
+interface ThreadState {
+  sessionId: string
+  sink: SessionSink
+  turnId: string | null
+  blocks: Map<string, Block>
+  textById: Map<string, string>
+  resolveTurn: (() => void) | null
+}
+
+const CODEX_HOME = process.env.CODEX_HOME ?? join(homedir(), '.codex')
+
+/**
+ * Codex via `codex app-server` (JSON-RPC 2.0 over stdio). One server process
+ * is shared by all Codex sessions; each session maps to a Codex thread.
+ */
+export class CodexProvider implements AgentProvider {
+  readonly id = 'codex' as const
+  private proc: ChildProcessWithoutNullStreams | null = null
+  private nextId = 1
+  private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
+  private threads = new Map<string, ThreadState>() // threadId -> state
+  private bySession = new Map<string, string>() // sessionId -> threadId
+  private starting: Promise<void> | null = null
+
+  private get codexBin(): string {
+    return findBin('codex', process.env.AGENT_DESK_CODEX_BIN) ?? 'codex'
+  }
+
+  // ---------------------------------------------------------------- process
+  private async ensureServer(): Promise<void> {
+    if (this.proc) return
+    if (this.starting) return this.starting
+    this.starting = new Promise<void>((resolve, reject) => {
+      const proc = spawn(this.codexBin, ['app-server', '--listen', 'stdio://'], {
+        env: { ...process.env, RUST_LOG: process.env.RUST_LOG ?? 'error' },
+        stdio: ['pipe', 'pipe', 'pipe']
+      })
+      proc.on('error', (e) => {
+        this.proc = null
+        this.starting = null
+        reject(new Error(`codex konnte nicht gestartet werden: ${e.message}`))
+      })
+      proc.stderr.on('data', (d) => console.error('[codex]', String(d).trimEnd()))
+      proc.on('exit', (code) => {
+        console.warn('[codex] app-server exited', code)
+        this.proc = null
+        this.starting = null
+        for (const p of this.pending.values()) p.reject(new Error('codex app-server beendet'))
+        this.pending.clear()
+        for (const t of this.threads.values()) t.resolveTurn?.()
+        this.threads.clear()
+        this.bySession.clear()
+      })
+      const rl = createInterface({ input: proc.stdout })
+      rl.on('line', (line) => this.onLine(line))
+      this.proc = proc
+      this.request('initialize', {
+        clientInfo: { name: 'agent-desk', title: 'Agent Desk', version: '0.1.0' },
+        capabilities: { experimentalApi: true, requestAttestation: false }
+      })
+        .then(() => {
+          this.notify('initialized', {})
+          resolve()
+        })
+        .catch(reject)
+    })
+    try {
+      await this.starting
+    } finally {
+      this.starting = null
+    }
+  }
+
+  private send(obj: unknown): void {
+    this.proc?.stdin.write(JSON.stringify(obj) + '\n')
+  }
+
+  private request<T = unknown>(method: string, params: unknown): Promise<T> {
+    const id = this.nextId++
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject })
+      this.send({ jsonrpc: '2.0', id, method, params } satisfies RpcRequest & { jsonrpc: string })
+    })
+  }
+
+  private notify(method: string, params: unknown): void {
+    this.send({ jsonrpc: '2.0', method, params })
+  }
+
+  private respond(id: number, result: unknown): void {
+    this.send({ jsonrpc: '2.0', id, result })
+  }
+
+  private onLine(line: string): void {
+    if (!line.trim()) return
+    let msg: RpcResponse | RpcNotification | RpcRequest
+    try {
+      msg = JSON.parse(line)
+    } catch {
+      console.warn('[codex] non-json line', line.slice(0, 200))
+      return
+    }
+    if ('id' in msg && !('method' in msg)) {
+      const p = this.pending.get(msg.id)
+      if (!p) return
+      this.pending.delete(msg.id)
+      if (msg.error) p.reject(new Error(msg.error.message))
+      else p.resolve(msg.result)
+      return
+    }
+    if ('id' in msg && 'method' in msg) {
+      void this.onServerRequest(msg as RpcRequest)
+      return
+    }
+    this.onNotification(msg as RpcNotification)
+  }
+
+  // ------------------------------------------------------- server -> client
+  private async onServerRequest(req: RpcRequest): Promise<void> {
+    const p = (req.params ?? {}) as Record<string, unknown>
+    const threadId = String(p.threadId ?? '')
+    const t = this.threads.get(threadId)
+    if (!t) {
+      // Unknown thread: decline safely.
+      this.respond(req.id, { decision: 'decline' })
+      return
+    }
+    const ask = async (title: string, detail: string) => {
+      t.sink.patch({ status: 'waiting' })
+      const d = await t.sink.askApproval({ requestId: newId(), title, detail, canAllowSession: true })
+      t.sink.patch({ status: 'running' })
+      return d
+    }
+    try {
+      switch (req.method) {
+        case 'item/commandExecution/requestApproval': {
+          const cmd = typeof p.command === 'string' ? p.command : JSON.stringify(p.command ?? '')
+          const reason = p.reason ? `\n${p.reason}` : ''
+          const d = await ask('Befehl ausführen?', `${cmd}${reason}`)
+          this.respond(req.id, {
+            decision: d === 'allow' ? 'accept' : d === 'allow_session' ? 'acceptForSession' : 'decline'
+          })
+          break
+        }
+        case 'item/fileChange/requestApproval': {
+          const item = t.blocks.get(String(p.itemId))
+          const detail = item && item.kind === 'tool' ? item.title : 'Dateiänderungen anwenden'
+          const d = await ask('Dateiänderungen anwenden?', `${detail}${p.reason ? `\n${p.reason}` : ''}`)
+          this.respond(req.id, {
+            decision: d === 'allow' ? 'accept' : d === 'allow_session' ? 'acceptForSession' : 'decline'
+          })
+          break
+        }
+        case 'item/permissions/requestApproval': {
+          const perms = JSON.stringify(p.permissions ?? {}, null, 1)
+          const d = await ask('Zusätzliche Rechte gewähren?', `${p.reason ?? ''}\n${perms}`)
+          if (d === 'deny') this.respond(req.id, { permissions: {}, scope: 'turn' })
+          else this.respond(req.id, { permissions: p.permissions, scope: d === 'allow_session' ? 'session' : 'turn' })
+          break
+        }
+        case 'item/tool/requestUserInput': {
+          // Not supported in v1: answer empty so the agent continues.
+          this.respond(req.id, { answers: {} })
+          break
+        }
+        default:
+          this.respond(req.id, { decision: 'decline' })
+      }
+    } catch (e) {
+      this.respond(req.id, { decision: 'cancel' })
+      console.error('[codex] approval error', e)
+    }
+  }
+
+  private toolBlockFromItem(item: ThreadItem, ts: number): Block | null {
+    switch (item.type) {
+      case 'commandExecution': {
+        const i = item as Extract<ThreadItem, { type: 'commandExecution' }>
+        return {
+          kind: 'tool',
+          id: i.id,
+          ts,
+          name: 'Bash',
+          title: i.command,
+          output: i.aggregatedOutput ?? undefined,
+          status: i.status === 'inProgress' ? 'running' : i.status === 'completed' ? 'done' : 'error'
+        }
+      }
+      case 'fileChange': {
+        const i = item as Extract<ThreadItem, { type: 'fileChange' }>
+        const files = i.changes.map((c) => `${c.kind.type === 'add' ? '+' : c.kind.type === 'delete' ? '-' : '~'} ${c.path}`)
+        return {
+          kind: 'tool',
+          id: i.id,
+          ts,
+          name: 'Edit',
+          title: files.join(', '),
+          output: i.changes.map((c) => c.diff).join('\n'),
+          status: i.status === 'inProgress' ? 'running' : i.status === 'completed' ? 'done' : 'error'
+        }
+      }
+      case 'mcpToolCall': {
+        const i = item as Extract<ThreadItem, { type: 'mcpToolCall' }>
+        return {
+          kind: 'tool',
+          id: i.id,
+          ts,
+          name: `${i.server}/${i.tool}`,
+          title: JSON.stringify(i.arguments).slice(0, 160),
+          output: i.result ? JSON.stringify(i.result).slice(0, 20000) : i.error ? JSON.stringify(i.error) : undefined,
+          status: i.status === 'inProgress' ? 'running' : i.error ? 'error' : 'done'
+        }
+      }
+      case 'webSearch': {
+        const i = item as Extract<ThreadItem, { type: 'webSearch' }>
+        return { kind: 'tool', id: i.id, ts, name: 'WebSearch', title: i.query ?? '', status: 'done' }
+      }
+      case 'plan': {
+        const i = item as Extract<ThreadItem, { type: 'plan' }>
+        return { kind: 'tool', id: i.id, ts, name: 'Plan', title: 'Plan', output: i.text, status: 'done' }
+      }
+      default:
+        return null
+    }
+  }
+
+  private onNotification(n: RpcNotification): void {
+    const p = (n.params ?? {}) as Record<string, unknown>
+    const threadId = String(p.threadId ?? '')
+    const t = this.threads.get(threadId)
+    if (!t) return
+    const ts = Date.now()
+    switch (n.method) {
+      case 'turn/started': {
+        t.turnId = (p.turn as Turn).id
+        break
+      }
+      case 'item/started': {
+        const item = p.item as ThreadItem
+        if (item.type === 'agentMessage') {
+          const b: Block = { kind: 'assistant', id: item.id, ts, text: '', streaming: true }
+          t.blocks.set(item.id, b)
+          t.textById.set(item.id, '')
+          t.sink.upsert(b)
+        } else if (item.type === 'reasoning') {
+          const b: Block = { kind: 'thinking', id: item.id, ts, text: '', streaming: true }
+          t.blocks.set(item.id, b)
+          t.textById.set(item.id, '')
+          t.sink.upsert(b)
+        } else {
+          const b = this.toolBlockFromItem(item, ts)
+          if (b) {
+            t.blocks.set(item.id, b)
+            t.sink.upsert(b)
+          }
+        }
+        break
+      }
+      case 'item/agentMessage/delta':
+      case 'item/reasoning/summaryTextDelta':
+      case 'item/reasoning/textDelta': {
+        const id = String(p.itemId)
+        const delta = String(p.delta ?? '')
+        if (!t.blocks.has(id)) {
+          const kind = n.method === 'item/agentMessage/delta' ? 'assistant' : 'thinking'
+          const b: Block = { kind, id, ts, text: '', streaming: true }
+          t.blocks.set(id, b)
+          t.textById.set(id, '')
+          t.sink.upsert(b)
+        }
+        t.textById.set(id, (t.textById.get(id) ?? '') + delta)
+        t.sink.delta(id, delta)
+        break
+      }
+      case 'item/commandExecution/outputDelta': {
+        const id = String(p.itemId)
+        const b = t.blocks.get(id)
+        if (b && b.kind === 'tool') {
+          const out = (b.output ?? '') + String(p.delta ?? '')
+          const nb: Block = { ...b, output: out.slice(-20000) }
+          t.blocks.set(id, nb)
+          t.sink.upsert(nb)
+        }
+        break
+      }
+      case 'item/completed': {
+        const item = p.item as ThreadItem
+        if (item.type === 'agentMessage') {
+          const i = item as Extract<ThreadItem, { type: 'agentMessage' }>
+          const b: Block = { kind: 'assistant', id: i.id, ts, text: i.text, streaming: false }
+          t.blocks.set(i.id, b)
+          t.sink.upsert(b)
+        } else if (item.type === 'reasoning') {
+          const i = item as Extract<ThreadItem, { type: 'reasoning' }>
+          const text = [...i.summary, ...i.content].join('\n') || t.textById.get(i.id) || ''
+          const b: Block = { kind: 'thinking', id: i.id, ts, text, streaming: false }
+          t.blocks.set(i.id, b)
+          t.sink.upsert(b)
+        } else {
+          const b = this.toolBlockFromItem(item, ts)
+          if (b) {
+            t.blocks.set(item.id, b)
+            t.sink.upsert(b)
+          }
+        }
+        break
+      }
+      case 'turn/completed': {
+        const turn = p.turn as Turn
+        t.sink.upsert({
+          kind: 'result',
+          id: newId(),
+          ts,
+          ok: turn.status === 'completed',
+          text: turn.status === 'completed' ? undefined : turn.error?.message ?? turn.status,
+          durationMs: turn.durationMs ?? undefined
+        })
+        t.turnId = null
+        t.resolveTurn?.()
+        t.resolveTurn = null
+        break
+      }
+      case 'error': {
+        const err = p.error as { message: string } | undefined
+        t.sink.upsert({
+          kind: 'system',
+          id: newId(),
+          ts,
+          level: p.willRetry ? 'warn' : 'error',
+          text: `Codex: ${err?.message ?? 'Fehler'}${p.willRetry ? ' (wird erneut versucht)' : ''}`
+        })
+        break
+      }
+      case 'thread/tokenUsage/updated':
+      case 'thread/status/changed':
+      case 'turn/diff/updated':
+      case 'item/plan/delta':
+      default:
+        break
+    }
+  }
+
+  // ------------------------------------------------------------ public API
+  async status(): Promise<ProviderStatus> {
+    const hasAuth = existsSync(join(CODEX_HOME, 'auth.json')) || !!process.env.OPENAI_API_KEY
+    let available = true
+    try {
+      await this.ensureServer()
+    } catch {
+      available = false
+    }
+    return {
+      provider: 'codex',
+      available,
+      loggedIn: hasAuth ? true : null,
+      detail: !available
+        ? 'codex CLI nicht gefunden: npm install -g @openai/codex'
+        : hasAuth
+          ? 'Angemeldet (codex login)'
+          : 'Nicht angemeldet: im Terminal `codex login` ausführen'
+    }
+  }
+
+  private async ensureThread(session: Session, sink: SessionSink): Promise<ThreadState> {
+    await this.ensureServer()
+    const existingId = this.bySession.get(session.id)
+    if (existingId && this.threads.has(existingId)) {
+      const st = this.threads.get(existingId)!
+      st.sink = sink
+      return st
+    }
+    const common = { cwd: session.cwd, approvalPolicy: 'on-request', sandbox: 'workspace-write', model: session.model ?? null }
+    let threadId: string
+    if (session.providerSessionId) {
+      try {
+        const r = await this.request<{ thread: { id: string } }>('thread/resume', {
+          threadId: session.providerSessionId,
+          ...common,
+          excludeTurns: true
+        })
+        threadId = r.thread.id
+      } catch (e) {
+        sink.upsert({ kind: 'system', id: newId(), ts: Date.now(), level: 'warn', text: `Thread konnte nicht fortgesetzt werden, starte neu (${(e as Error).message})` })
+        const r = await this.request<{ thread: { id: string }; model: string }>('thread/start', common)
+        threadId = r.thread.id
+        sink.patch({ model: r.model })
+      }
+    } else {
+      const r = await this.request<{ thread: { id: string }; model: string }>('thread/start', common)
+      threadId = r.thread.id
+      sink.patch({ model: r.model })
+    }
+    sink.patch({ providerSessionId: threadId })
+    const st: ThreadState = { sessionId: session.id, sink, turnId: null, blocks: new Map(), textById: new Map(), resolveTurn: null }
+    this.threads.set(threadId, st)
+    this.bySession.set(session.id, threadId)
+    return st
+  }
+
+  async prompt(session: Session, text: string, sink: SessionSink): Promise<void> {
+    const st = await this.ensureThread(session, sink)
+    const threadId = this.bySession.get(session.id)!
+    const done = new Promise<void>((resolve) => {
+      st.resolveTurn = resolve
+    })
+    try {
+      await this.request('turn/start', {
+        threadId,
+        input: [{ type: 'text', text, text_elements: [] }]
+      })
+    } catch (e) {
+      st.resolveTurn = null
+      sink.upsert({ kind: 'system', id: newId(), ts: Date.now(), level: 'error', text: `Codex-Fehler: ${(e as Error).message}` })
+      return
+    }
+    await done
+  }
+
+  async interrupt(sessionId: string): Promise<void> {
+    const threadId = this.bySession.get(sessionId)
+    const st = threadId ? this.threads.get(threadId) : undefined
+    if (!threadId || !st?.turnId) return
+    try {
+      await this.request('turn/interrupt', { threadId, turnId: st.turnId })
+    } catch (e) {
+      console.warn('[codex] interrupt failed', e)
+    }
+  }
+
+  dispose(sessionId: string): void {
+    const threadId = this.bySession.get(sessionId)
+    if (!threadId) return
+    this.threads.get(threadId)?.resolveTurn?.()
+    this.threads.delete(threadId)
+    this.bySession.delete(sessionId)
+  }
+
+  async shutdown(): Promise<void> {
+    this.proc?.kill()
+    this.proc = null
+  }
+}

@@ -1,0 +1,68 @@
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { CoreServer } from './core/server'
+import { loadConfig } from './core/config'
+import { fixPath, scrubInheritedAgentEnv } from './core/env'
+
+scrubInheritedAgentEnv()
+fixPath()
+
+let core: CoreServer | null = null
+let win: BrowserWindow | null = null
+
+function createWindow(): void {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 720,
+    minHeight: 500,
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 14, y: 16 },
+    backgroundColor: '#1f1e1b',
+    webPreferences: {
+      preload: join(import.meta.dirname, '../preload/index.mjs'),
+      sandbox: false
+    }
+  })
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  const devUrl = process.env.ELECTRON_RENDERER_URL
+  if (devUrl) void win.loadURL(devUrl)
+  else void win.loadURL(`http://127.0.0.1:${loadConfig().port}/`)
+  win.on('closed', () => (win = null))
+}
+
+app.whenReady().then(async () => {
+  const cfg = loadConfig()
+  ipcMain.handle('bridge', () => ({ port: cfg.port, token: cfg.token, version: app.getVersion() }))
+  ipcMain.handle('pickFolder', async () => {
+    const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })
+    return r.canceled ? null : r.filePaths[0]
+  })
+
+  const rendererDir = join(import.meta.dirname, '../renderer')
+  core = new CoreServer(existsSync(join(rendererDir, 'index.html')) ? rendererDir : null, app.getVersion())
+  try {
+    await core.listen()
+  } catch (e) {
+    dialog.showErrorBox('Agent Desk', `Server konnte nicht auf Port ${cfg.port} starten:\n${(e as Error).message}`)
+    app.quit()
+    return
+  }
+  createWindow()
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+// Keep the core running for remote clients even when the window is closed.
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})
+
+app.on('before-quit', () => {
+  void core?.close()
+})

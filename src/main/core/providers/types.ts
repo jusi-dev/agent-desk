@@ -1,0 +1,24 @@
+import type { ApprovalDecision, Block, Provider, ProviderStatus, Session } from '@shared/protocol'
+
+/** Callbacks a provider uses to push updates for one session. */
+export interface SessionSink {
+  upsert(block: Block): void
+  delta(blockId: string, delta: string): void
+  /** Update session metadata (providerSessionId, model, status …). */
+  patch(patch: Partial<Session>): void
+  /** Ask the user for an approval. Resolves with the user's decision. */
+  askApproval(req: { requestId: string; title: string; detail: string; canAllowSession: boolean }): Promise<ApprovalDecision>
+}
+
+export interface AgentProvider {
+  readonly id: Provider
+  status(): Promise<ProviderStatus>
+  /** Send a user prompt and stream events until the turn finishes. */
+  prompt(session: Session, text: string, sink: SessionSink): Promise<void>
+  interrupt(sessionId: string): Promise<void>
+  /** Release any resources tied to a session (thread handles, abort controllers). */
+  dispose(sessionId: string): void
+  shutdown(): Promise<void>
+}
+
+export const newId = (): string => Math.random().toString(36).slice(2, 10) + Date.now().toString(36)

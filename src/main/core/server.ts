@@ -1,0 +1,386 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { existsSync, readdirSync, statSync, createReadStream } from 'node:fs'
+import { extname, join, normalize, resolve } from 'node:path'
+import { homedir, networkInterfaces } from 'node:os'
+import { WebSocketServer, WebSocket } from 'ws'
+import QRCode from 'qrcode'
+import type {
+  ApprovalDecision,
+  Block,
+  ClientMessage,
+  CreateSessionInput,
+  Provider,
+  RemoteInfo,
+  ServerMessage,
+  Session
+} from '@shared/protocol'
+import { loadConfig, rememberProject } from './config'
+import { SessionStore } from './sessions'
+import { TerminalManager } from './terminal'
+import { collectDiff, createWorktree, isGitRepo, removeWorktree } from './git/worktree'
+import type { AgentProvider, SessionSink } from './providers/types'
+import { newId } from './providers/types'
+import { ClaudeProvider } from './providers/claude'
+import { CodexProvider } from './providers/codex'
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.webmanifest': 'application/manifest+json'
+}
+
+interface PendingApproval {
+  resolve: (d: ApprovalDecision) => void
+  blockId: string
+}
+
+/**
+ * The core: owns sessions, providers, terminals and fans events out to every
+ * connected client over WebSocket. The Electron window and remote browsers
+ * are all just clients of this server.
+ */
+export class CoreServer {
+  private http: Server
+  private wss: WebSocketServer
+  private clients = new Set<WebSocket>()
+  private store = new SessionStore()
+  private providers: Record<Provider, AgentProvider>
+  private terms: TerminalManager
+  private approvals = new Map<string, PendingApproval>() // requestId -> pending
+  private running = new Set<string>()
+  private version: string
+
+  constructor(
+    private staticDir: string | null,
+    version: string
+  ) {
+    this.version = version
+    this.providers = { claude: new ClaudeProvider(), codex: new CodexProvider() }
+    this.terms = new TerminalManager(
+      (sessionId, data) => this.broadcast({ t: 'term.data', sessionId, data }),
+      (sessionId) => this.broadcast({ t: 'term.exit', sessionId })
+    )
+    this.http = createServer((req, res) => this.handleHttp(req, res))
+    this.wss = new WebSocketServer({ noServer: true })
+    this.http.on('upgrade', (req, socket, head) => {
+      const url = new URL(req.url ?? '/', 'http://x')
+      if (url.pathname !== '/ws' || url.searchParams.get('token') !== loadConfig().token) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
+        socket.destroy()
+        return
+      }
+      this.wss.handleUpgrade(req, socket, head, (ws) => this.onConnection(ws))
+    })
+  }
+
+  get port(): number {
+    return loadConfig().port
+  }
+
+  listen(): Promise<void> {
+    const cfg = loadConfig()
+    return new Promise((resolve, reject) => {
+      this.http.once('error', reject)
+      this.http.listen(cfg.port, cfg.listenAll ? '0.0.0.0' : '127.0.0.1', () => resolve())
+    })
+  }
+
+  async close(): Promise<void> {
+    this.terms.killAll()
+    this.store.flush()
+    await Promise.all(Object.values(this.providers).map((p) => p.shutdown()))
+    for (const c of this.clients) c.close()
+    this.http.close()
+  }
+
+  // ------------------------------------------------------------------ http
+  private handleHttp(req: IncomingMessage, res: ServerResponse): void {
+    const url = new URL(req.url ?? '/', 'http://x')
+    if (url.pathname === '/health') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, version: this.version }))
+      return
+    }
+    if (!this.staticDir) {
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end('agent-desk dev mode: renderer is served by Vite; run `npm run build` for remote access')
+      return
+    }
+    let file = normalize(url.pathname).replace(/^(\.\.[/\\])+/, '')
+    if (file === '/' || file === '\\') file = '/index.html'
+    let full = join(this.staticDir, file)
+    if (!full.startsWith(resolve(this.staticDir)) || !existsSync(full) || statSync(full).isDirectory()) {
+      full = join(this.staticDir, 'index.html')
+    }
+    res.writeHead(200, {
+      'content-type': MIME[extname(full)] ?? 'application/octet-stream',
+      'cache-control': 'no-cache'
+    })
+    createReadStream(full).pipe(res)
+  }
+
+  // -------------------------------------------------------------- websocket
+  private onConnection(ws: WebSocket): void {
+    this.clients.add(ws)
+    ws.on('close', () => this.clients.delete(ws))
+    ws.on('message', (raw) => {
+      let msg: ClientMessage
+      try {
+        msg = JSON.parse(String(raw))
+      } catch {
+        return
+      }
+      this.handle(ws, msg).catch((e) => this.send(ws, { t: 'error', message: (e as Error).message }))
+    })
+    this.send(ws, { t: 'hello', sessions: this.store.list(), version: this.version })
+  }
+
+  private send(ws: WebSocket, msg: ServerMessage): void {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
+  }
+
+  private broadcast(msg: ServerMessage): void {
+    const data = JSON.stringify(msg)
+    for (const c of this.clients) if (c.readyState === WebSocket.OPEN) c.send(data)
+  }
+
+  private async handle(ws: WebSocket, msg: ClientMessage): Promise<void> {
+    switch (msg.t) {
+      case 'hello':
+        this.send(ws, { t: 'hello', sessions: this.store.list(), version: this.version })
+        return
+      case 'session.create': {
+        try {
+          const session = await this.createSession(msg.input)
+          this.send(ws, { t: 'session.created', req: msg.req, session })
+        } catch (e) {
+          this.send(ws, { t: 'session.created', req: msg.req, error: (e as Error).message })
+        }
+        return
+      }
+      case 'session.delete':
+        await this.deleteSession(msg.id, msg.removeWorktree)
+        return
+      case 'session.open':
+        this.send(ws, { t: 'session.blocks', sessionId: msg.id, blocks: this.store.getBlocks(msg.id) })
+        return
+      case 'session.rename': {
+        const s = this.store.get(msg.id)
+        if (s) this.patchSession(s.id, { title: msg.title })
+        return
+      }
+      case 'prompt':
+        await this.prompt(msg.sessionId, msg.text)
+        return
+      case 'interrupt': {
+        const s = this.store.get(msg.sessionId)
+        if (s) await this.providers[s.provider].interrupt(s.id)
+        return
+      }
+      case 'approval.respond': {
+        const p = this.approvals.get(msg.requestId)
+        if (!p) return
+        this.approvals.delete(msg.requestId)
+        const blocks = this.store.getBlocks(msg.sessionId)
+        const b = blocks.find((x) => x.id === p.blockId)
+        if (b && b.kind === 'approval') {
+          const status = msg.decision === 'allow' ? 'allowed' : msg.decision === 'allow_session' ? 'allowed_session' : 'denied'
+          this.upsertBlock(msg.sessionId, { ...b, status })
+        }
+        p.resolve(msg.decision)
+        return
+      }
+      case 'diff.get': {
+        const s = this.store.get(msg.sessionId)
+        if (!s) return
+        try {
+          const files = (await isGitRepo(s.cwd)) ? await collectDiff(s.cwd) : []
+          this.send(ws, { t: 'diff', sessionId: s.id, files })
+        } catch (e) {
+          this.send(ws, { t: 'diff', sessionId: s.id, files: [], error: (e as Error).message })
+        }
+        return
+      }
+      case 'term.open': {
+        const s = this.store.get(msg.sessionId)
+        if (!s) return
+        const scrollback = this.terms.open(s.id, s.cwd, msg.cols, msg.rows)
+        if (scrollback) this.send(ws, { t: 'term.data', sessionId: s.id, data: scrollback })
+        return
+      }
+      case 'term.input':
+        this.terms.write(msg.sessionId, msg.data)
+        return
+      case 'term.resize':
+        this.terms.resize(msg.sessionId, msg.cols, msg.rows)
+        return
+      case 'projects.list':
+        this.send(ws, { t: 'projects', recent: loadConfig().recentProjects.filter((p) => existsSync(p)), home: homedir() })
+        return
+      case 'fs.list': {
+        const path = msg.path.startsWith('~') ? join(homedir(), msg.path.slice(1)) : msg.path
+        try {
+          const dirs = readdirSync(path, { withFileTypes: true })
+            .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
+            .map((d) => d.name)
+            .sort((a, b) => a.localeCompare(b))
+          this.send(ws, { t: 'fs.list', path, dirs, isGitRepo: await isGitRepo(path) })
+        } catch (e) {
+          this.send(ws, { t: 'fs.list', path, dirs: [], isGitRepo: false, error: (e as Error).message })
+        }
+        return
+      }
+      case 'remote.info':
+        this.send(ws, { t: 'remote.info', info: await this.remoteInfo() })
+        return
+      case 'providers.status': {
+        const statuses = await Promise.all(Object.values(this.providers).map((p) => p.status()))
+        this.send(ws, { t: 'providers.status', statuses })
+        return
+      }
+    }
+  }
+
+  // --------------------------------------------------------------- sessions
+  private patchSession(id: string, patch: Partial<Session>): Session | undefined {
+    const s = this.store.get(id)
+    if (!s) return
+    const next = { ...s, ...patch, updatedAt: Date.now() }
+    this.store.upsert(next)
+    this.broadcast({ t: 'session.update', session: next })
+    return next
+  }
+
+  private upsertBlock(sessionId: string, block: Block): void {
+    const blocks = this.store.getBlocks(sessionId)
+    const i = blocks.findIndex((b) => b.id === block.id)
+    if (i >= 0) blocks[i] = block
+    else blocks.push(block)
+    this.store.setBlocks(sessionId, blocks)
+    this.broadcast({ t: 'block.upsert', sessionId, block })
+  }
+
+  private async createSession(input: CreateSessionInput): Promise<Session> {
+    const projectPath = resolve(input.projectPath.startsWith('~') ? join(homedir(), input.projectPath.slice(1)) : input.projectPath)
+    if (!existsSync(projectPath)) throw new Error(`Ordner nicht gefunden: ${projectPath}`)
+    const title = input.title?.trim() || `${input.provider === 'claude' ? 'Claude' : 'Codex'} · ${projectPath.split('/').pop()}`
+    let cwd = projectPath
+    let worktree: Session['worktree']
+    if (input.useWorktree) {
+      if (!(await isGitRepo(projectPath))) throw new Error('Worktrees brauchen ein Git-Repository.')
+      worktree = await createWorktree(projectPath, title)
+      cwd = worktree.path
+    }
+    rememberProject(projectPath)
+    const now = Date.now()
+    const session: Session = {
+      id: newId(),
+      title,
+      provider: input.provider,
+      projectPath,
+      cwd,
+      worktree,
+      model: input.model,
+      status: 'idle',
+      createdAt: now,
+      updatedAt: now
+    }
+    this.store.upsert(session)
+    this.store.setBlocks(session.id, [])
+    this.broadcast({ t: 'sessions', sessions: this.store.list() })
+    return session
+  }
+
+  private async deleteSession(id: string, removeWt: boolean): Promise<void> {
+    const s = this.store.get(id)
+    if (!s) return
+    this.providers[s.provider].dispose(id)
+    this.terms.kill(id)
+    for (const [rid, p] of this.approvals) {
+      if (this.store.getBlocks(id).some((b) => b.id === p.blockId)) {
+        p.resolve('deny')
+        this.approvals.delete(rid)
+      }
+    }
+    if (removeWt && s.worktree) await removeWorktree(s.projectPath, s.worktree.path, s.worktree.branch)
+    this.store.remove(id)
+    this.broadcast({ t: 'session.removed', id })
+  }
+
+  private sinkFor(sessionId: string): SessionSink {
+    return {
+      upsert: (block) => this.upsertBlock(sessionId, block),
+      delta: (blockId, delta) => {
+        const blocks = this.store.getBlocks(sessionId)
+        const b = blocks.find((x) => x.id === blockId)
+        if (b && (b.kind === 'assistant' || b.kind === 'thinking')) {
+          b.text += delta
+          this.store.setBlocks(sessionId, blocks)
+        }
+        this.broadcast({ t: 'block.delta', sessionId, blockId, delta })
+      },
+      patch: (patch) => {
+        this.patchSession(sessionId, patch)
+      },
+      askApproval: (req) =>
+        new Promise<ApprovalDecision>((resolve) => {
+          const block: Block = {
+            kind: 'approval',
+            id: newId(),
+            ts: Date.now(),
+            requestId: req.requestId,
+            title: req.title,
+            detail: req.detail,
+            canAllowSession: req.canAllowSession,
+            status: 'pending'
+          }
+          this.approvals.set(req.requestId, { resolve, blockId: block.id })
+          this.upsertBlock(sessionId, block)
+          this.patchSession(sessionId, { status: 'waiting' })
+        })
+    }
+  }
+
+  private async prompt(sessionId: string, text: string): Promise<void> {
+    const s = this.store.get(sessionId)
+    if (!s) throw new Error('Session nicht gefunden')
+    if (this.running.has(sessionId)) throw new Error('Session ist bereits beschäftigt')
+    this.running.add(sessionId)
+    this.upsertBlock(sessionId, { kind: 'user', id: newId(), ts: Date.now(), text })
+    this.patchSession(sessionId, { status: 'running', lastPreview: text.slice(0, 80) })
+    const sink = this.sinkFor(sessionId)
+    try {
+      await this.providers[s.provider].prompt(this.store.get(sessionId)!, text, sink)
+      this.patchSession(sessionId, { status: 'idle' })
+    } catch (e) {
+      sink.upsert({ kind: 'system', id: newId(), ts: Date.now(), level: 'error', text: (e as Error).message })
+      this.patchSession(sessionId, { status: 'error' })
+    } finally {
+      this.running.delete(sessionId)
+    }
+  }
+
+  // ----------------------------------------------------------------- remote
+  async remoteInfo(): Promise<RemoteInfo> {
+    const cfg = loadConfig()
+    const urls: string[] = []
+    for (const [name, addrs] of Object.entries(networkInterfaces())) {
+      for (const a of addrs ?? []) {
+        if (a.family !== 'IPv4' || a.internal) continue
+        // Tailscale (100.x) first so it is the preferred URL.
+        const url = `http://${a.address}:${cfg.port}/#token=${cfg.token}`
+        if (a.address.startsWith('100.') || name.startsWith('utun')) urls.unshift(url)
+        else urls.push(url)
+      }
+    }
+    const qrDataUrl = urls[0] ? await QRCode.toDataURL(urls[0], { margin: 1, width: 240 }) : undefined
+    return { port: cfg.port, token: cfg.token, urls, qrDataUrl }
+  }
+}
