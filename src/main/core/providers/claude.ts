@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import type { Block, ModelOption, ProviderStatus, ProviderUsage, Session, TaskInfo, UsageWindow } from '@shared/protocol'
+import type { Attachment, Block, ModelOption, ProviderStatus, ProviderUsage, Session, SlashCommandInfo, TaskInfo, UsageWindow } from '@shared/protocol'
 import { type AgentProvider, type SessionSink, newId } from './types'
 import { findBin } from '../env'
 
@@ -507,7 +507,7 @@ export class ClaudeProvider implements AgentProvider {
   }
 
   // ---------------------------------------------------------------- public
-  async prompt(session: Session, text: string, sink: SessionSink): Promise<void> {
+  async prompt(session: Session, text: string, sink: SessionSink, attachments: Attachment[] = []): Promise<void> {
     let live = this.live.get(session.id)
     if (!live) live = this.start(session, sink)
     else live.sink = sink
@@ -515,8 +515,31 @@ export class ClaudeProvider implements AgentProvider {
     const done = new Promise<void>((resolve) => {
       live!.turnDone = resolve
     })
-    live.inbox.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null })
+    type Part = { type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'; data: string } }
+    const parts: Part[] = []
+    const files = attachments.filter((a) => !a.isImage)
+    let body = text
+    if (files.length) body += `\n\nAngehängte Dateien (lokal lesbar):\n${files.map((f) => `- ${f.path}`).join('\n')}`
+    if (body.trim()) parts.push({ type: 'text', text: body })
+    for (const a of attachments.filter((x) => x.isImage)) {
+      try {
+        const data = readFileSync(a.path).toString('base64')
+        const mt = (['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(a.mime) ? a.mime : 'image/png') as 'image/png'
+        parts.push({ type: 'image', source: { type: 'base64', media_type: mt, data } })
+      } catch {
+        parts.push({ type: 'text', text: `(Bild ${a.name} konnte nicht gelesen werden)` })
+      }
+    }
+    live.inbox.push({ type: 'user', message: { role: 'user', content: parts.length === 1 && parts[0].type === 'text' ? parts[0].text : parts }, parent_tool_use_id: null })
     await done
+  }
+
+  /** Slash commands and skills as Claude Code reports them for this project. */
+  async commands(session: Session, sink: SessionSink): Promise<SlashCommandInfo[]> {
+    let live = this.live.get(session.id)
+    if (!live) live = this.start(session, sink)
+    const list = await live.q.supportedCommands()
+    return list.map((c) => ({ name: c.name, description: c.description, hint: c.argumentHint || undefined }))
   }
 
   async interrupt(sessionId: string): Promise<void> {

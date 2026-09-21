@@ -8,6 +8,7 @@ import { RemoteDialog } from './components/RemoteDialog'
 import { TokenPrompt } from './components/TokenPrompt'
 import { ImportDialog } from './components/ImportDialog'
 import { UsageDialog } from './components/UsageDialog'
+import { SearchDialog } from './components/SearchDialog'
 import { AppMark } from './components/icons'
 import { Plus } from 'lucide-react'
 
@@ -24,7 +25,7 @@ export function App() {
       c = new Client(conn.wsUrl, conn.token)
       c.onStatus = (s) => useStore.getState().setConnection(s)
       c.on((m) => useStore.getState().handle(m))
-      useStore.getState().setClient(c, conn.isDesktop)
+      useStore.getState().setClient(c, conn.isDesktop, conn.httpUrl, conn.token)
       c.connect()
       window.agentDesk?.onOpenSession((id) => useStore.getState().select(id))
       if (!conn.isDesktop && typeof Notification !== 'undefined' && Notification.permission === 'default') {
@@ -36,6 +37,18 @@ export function App() {
       }
     })
     return () => c?.close()
+  }, [])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        useStore.getState().setDialog('search')
+      }
+      if (e.key === 'Escape' && useStore.getState().dialog !== 'none') useStore.getState().setDialog('none')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [])
 
   if (connection === 'unauthorized') return <TokenPrompt />
@@ -72,6 +85,7 @@ export function App() {
       {dialog === 'remote' && <RemoteDialog />}
       {dialog === 'import' && <ImportDialog />}
       {dialog === 'usage' && <UsageDialog />}
+      {dialog === 'search' && <SearchDialog />}
     </div>
   )
 }

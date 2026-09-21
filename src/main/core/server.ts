@@ -6,8 +6,10 @@ import { WebSocketServer, WebSocket } from 'ws'
 import QRCode from 'qrcode'
 import type {
   ApprovalDecision,
+  Attachment,
   Block,
   ClientMessage,
+  SearchHit,
   CreateSessionInput,
   ForkSessionInput,
   ImportCandidate,
@@ -28,6 +30,9 @@ import { CodexProvider } from './providers/codex'
 import { loadClaudeSession, scanClaudeSessions } from './import/claude'
 import { TunnelManager } from './tunnel'
 import { dropSnapshots, restoreSnapshot, takeSnapshot } from './git/snapshot'
+import { githubAction, githubInfo } from './github'
+import { mkdirSync, writeFileSync as writeFileSyncFs } from 'node:fs'
+import { dataDir } from './config'
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -39,7 +44,14 @@ const MIME: Record<string, string> = {
   '.json': 'application/json',
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
-  '.webmanifest': 'application/manifest+json'
+  '.webmanifest': 'application/manifest+json',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8'
 }
 
 /** Plain-text transcript for handing a conversation to a different agent. Keeps the last ~40k chars. */
@@ -78,7 +90,7 @@ export class CoreServer {
   private questions = new Map<string, { resolve: (a: Record<string, string> | null) => void; blockId: string }>()
   private running = new Set<string>()
   /** Prompts sent while a turn is active, run in order afterwards. */
-  private queues = new Map<string, { blockId: string; text: string }[]>()
+  private queues = new Map<string, { blockId: string; text: string; attachments?: Attachment[] }[]>()
   private version: string
   private tunnels: TunnelManager
   /** Host hook (Electron main) for native notifications. */
@@ -137,6 +149,23 @@ export class CoreServer {
   // ------------------------------------------------------------------ http
   private handleHttp(req: IncomingMessage, res: ServerResponse): void {
     const url = new URL(req.url ?? '/', 'http://x')
+    if (url.pathname.startsWith('/attachments/')) {
+      if (url.searchParams.get('token') !== loadConfig().token) {
+        res.writeHead(401)
+        res.end()
+        return
+      }
+      const rel = normalize(decodeURIComponent(url.pathname.slice('/attachments/'.length))).replace(/^(\.\.[/\\])+/, '')
+      const full = join(dataDir(), 'attachments', rel)
+      if (!full.startsWith(join(dataDir(), 'attachments')) || !existsSync(full) || statSync(full).isDirectory()) {
+        res.writeHead(404)
+        res.end()
+        return
+      }
+      res.writeHead(200, { 'content-type': MIME[extname(full)] ?? 'application/octet-stream', 'cache-control': 'private, max-age=3600' })
+      createReadStream(full).pipe(res)
+      return
+    }
     if (url.pathname === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ ok: true, version: this.version }))
@@ -293,9 +322,60 @@ export class CoreServer {
         if (s) this.patchSession(s.id, { title: msg.title })
         return
       }
-      case 'prompt':
-        await this.prompt(msg.sessionId, msg.text)
+      case 'prompt': {
+        const attachments = this.saveAttachments(msg.sessionId, msg.attachments ?? [])
+        await this.prompt(msg.sessionId, msg.text, undefined, attachments)
         return
+      }
+      case 'commands.list': {
+        const s = this.store.get(msg.sessionId)
+        if (!s) return
+        try {
+          const commands = await this.providers[s.provider].commands(s, this.sinkFor(s.id))
+          this.send(ws, { t: 'commands', sessionId: s.id, commands })
+        } catch (e) {
+          this.send(ws, { t: 'commands', sessionId: s.id, commands: [] })
+          console.warn('commands.list failed', (e as Error).message)
+        }
+        return
+      }
+      case 'search':
+        this.send(ws, { t: 'search.results', query: msg.query, results: this.search(msg.query) })
+        return
+      case 'github.info': {
+        const s = this.store.get(msg.sessionId)
+        if (!s) return
+        this.send(ws, { t: 'github.info', info: await githubInfo(s) })
+        return
+      }
+      case 'github.action': {
+        const s = this.store.get(msg.sessionId)
+        if (!s) return
+        if (msg.action === 'session.fromIssue' && msg.number) {
+          try {
+            const issue = await githubAction(s, 'issue.read', msg.number)
+            const session = await this.createSession({
+              provider: msg.provider ?? s.provider,
+              projectPath: s.projectPath,
+              useWorktree: msg.useWorktree ?? true,
+              title: `#${msg.number} ${issue.title ?? ''}`.slice(0, 80)
+            })
+            this.send(ws, { t: 'session.created', req: msg.req ?? 'issue', session })
+            void this.prompt(session.id, `Bearbeite GitHub-Issue #${msg.number}: ${issue.title}\n\n${issue.body ?? ''}\n\nIssue-URL: ${issue.url ?? ''}\n\nAnalysiere zuerst das Repository, erkläre kurz deinen Plan und setze ihn dann um.`)
+          } catch (e) {
+            this.send(ws, { t: 'github.result', sessionId: s.id, action: msg.action, ok: false, message: (e as Error).message })
+          }
+          return
+        }
+        try {
+          const r = await githubAction(s, msg.action, msg.number)
+          this.send(ws, { t: 'github.result', sessionId: s.id, action: msg.action, ok: true, message: r.message ?? 'OK', url: r.url })
+        } catch (e) {
+          this.send(ws, { t: 'github.result', sessionId: s.id, action: msg.action, ok: false, message: (e as Error).message })
+        }
+        this.send(ws, { t: 'github.info', info: await githubInfo(s) })
+        return
+      }
       case 'interrupt': {
         const s = this.store.get(msg.sessionId)
         if (s) await this.providers[s.provider].interrupt(s.id)
@@ -654,16 +734,48 @@ export class CoreServer {
     this.broadcast({ t: 'session.blocks', sessionId, blocks })
   }
 
-  private async prompt(sessionId: string, text: string, queuedBlockId?: string): Promise<void> {
+  private saveAttachments(sessionId: string, items: { name: string; mime: string; data: string }[]): Attachment[] {
+    if (!items.length) return []
+    const dir = join(dataDir(), 'attachments', sessionId)
+    mkdirSync(dir, { recursive: true })
+    return items.slice(0, 20).map((it) => {
+      const id = newId()
+      const safe = it.name.replace(/[^\w.-]+/g, '_').slice(0, 80) || 'datei'
+      const file = join(dir, `${id}-${safe}`)
+      const buf = Buffer.from(it.data, 'base64')
+      writeFileSyncFs(file, buf)
+      return { id, name: it.name, mime: it.mime, size: buf.length, path: file, isImage: it.mime.startsWith('image/') }
+    })
+  }
+
+  private search(query: string): SearchHit[] {
+    const q = query.trim().toLowerCase()
+    if (q.length < 2) return []
+    const hits: SearchHit[] = []
+    for (const s of this.store.list()) {
+      if (s.title.toLowerCase().includes(q)) hits.push({ sessionId: s.id, title: s.title, provider: s.provider, blockId: '', kind: 'title', snippet: s.title, ts: s.updatedAt })
+      for (const b of this.store.getBlocks(s.id)) {
+        const text = b.kind === 'user' || b.kind === 'assistant' || b.kind === 'thinking' ? b.text : b.kind === 'tool' ? `${b.title} ${b.output ?? ''}` : ''
+        const i = text.toLowerCase().indexOf(q)
+        if (i < 0) continue
+        const start = Math.max(0, i - 60)
+        hits.push({ sessionId: s.id, title: s.title, provider: s.provider, blockId: b.id, kind: b.kind, snippet: (start > 0 ? '…' : '') + text.slice(start, i + q.length + 80).replace(/\s+/g, ' '), ts: b.ts })
+        if (hits.length >= 200) return hits
+      }
+    }
+    return hits.sort((a, b) => b.ts - a.ts)
+  }
+
+  private async prompt(sessionId: string, text: string, queuedBlockId?: string, attachments: Attachment[] = []): Promise<void> {
     const s = this.store.get(sessionId)
     if (!s) throw new Error('Session nicht gefunden')
     if (this.running.has(sessionId)) {
       // Busy: park the message and show it greyed out until its turn comes.
       const blockId = newId()
       const q = this.queues.get(sessionId) ?? []
-      q.push({ blockId, text })
+      q.push({ blockId, text, attachments })
       this.queues.set(sessionId, q)
-      this.upsertBlock(sessionId, { kind: 'user', id: blockId, ts: Date.now(), text, queued: true })
+      this.upsertBlock(sessionId, { kind: 'user', id: blockId, ts: Date.now(), text, queued: true, attachments })
       return
     }
     this.running.add(sessionId)
@@ -684,7 +796,8 @@ export class CoreServer {
       text,
       // Claude: the rewind point is the last assistant entry before this message (undefined = session start).
       rewindTo: s.provider === 'claude' ? s.resumeAt || s.providerCheckpoint : undefined,
-      snapshot
+      snapshot,
+      attachments: attachments.length ? attachments : undefined
     })
     this.patchSession(sessionId, { status: 'running', lastPreview: text.slice(0, 80) })
     const sink = this.sinkFor(sessionId)
@@ -694,7 +807,7 @@ export class CoreServer {
         providerText = `${s.pendingContext}\n\n---\n\nNeue Anweisung des Benutzers:\n${text}`
         this.patchSession(sessionId, { pendingContext: undefined })
       }
-      await this.providers[s.provider].prompt(this.store.get(sessionId)!, providerText, sink)
+      await this.providers[s.provider].prompt(this.store.get(sessionId)!, providerText, sink, attachments)
       this.patchSession(sessionId, { status: 'idle' })
       const last = [...this.store.getBlocks(sessionId)].reverse().find((b) => b.kind === 'assistant' || b.kind === 'result')
       const body = last?.kind === 'assistant' ? last.text.replace(/\s+/g, ' ').slice(0, 140) : last?.kind === 'result' && !last.ok ? `Fehler: ${last.text ?? ''}` : 'Fertig'

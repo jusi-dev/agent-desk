@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { usePointerDrag } from '../lib/dnd'
 import { UsageMini } from './UsageDialog'
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Download, FolderPlus, Gauge, MoreHorizontal, Pencil, Plus, Smartphone, Trash2, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Download, FolderPlus, Gauge, Search, MoreHorizontal, Pencil, Plus, Smartphone, Trash2, X } from 'lucide-react'
 import { useStore } from '../lib/store'
 import type { Group, Session } from '@shared/protocol'
 import { ProviderBadge } from './icons'
@@ -235,6 +235,9 @@ export function Sidebar() {
       )}
       <UsageMini />
       <div className="sidebar-foot">
+        <button className="ghost with-icon" title="Suche (⌘K)" onClick={() => setDialog('search')}>
+          <Search size={15} />
+        </button>
         <button className="ghost with-icon" title="Neue Gruppe" onClick={() => setNewGroup('')}>
           <FolderPlus size={15} />
         </button>

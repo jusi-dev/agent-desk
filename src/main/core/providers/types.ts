@@ -1,4 +1,4 @@
-import type { ApprovalDecision, Block, Provider, ProviderStatus, Session } from '@shared/protocol'
+import type { ApprovalDecision, Attachment, Block, Provider, ProviderStatus, Session, SlashCommandInfo } from '@shared/protocol'
 
 /** Callbacks a provider uses to push updates for one session. */
 export interface SessionSink {
@@ -18,7 +18,9 @@ export interface AgentProvider {
   readonly id: Provider
   status(): Promise<ProviderStatus>
   /** Send a user prompt and stream events until the turn finishes. */
-  prompt(session: Session, text: string, sink: SessionSink): Promise<void>
+  prompt(session: Session, text: string, sink: SessionSink, attachments?: Attachment[]): Promise<void>
+  /** Slash commands / skills the agent understands in this session's project. */
+  commands(session: Session, sink: SessionSink): Promise<SlashCommandInfo[]>
   interrupt(sessionId: string): Promise<void>
   /** Provider-side fork of a conversation; returns the new provider session id (or null to fork lazily). */
   fork(session: Session): Promise<string | null>

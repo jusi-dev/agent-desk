@@ -1,5 +1,5 @@
 import { memo, useState, type ReactNode } from 'react'
-import { Bot, Check, ChevronDown, ChevronRight, FileText, Globe, HelpCircle, ListChecks, Pencil, RotateCcw, Search, ShieldAlert, Square, Terminal, Wrench, X } from 'lucide-react'
+import { Bot, Check, ChevronDown, ChevronRight, FileText, Globe, HelpCircle, ListChecks, Paperclip, Pencil, RotateCcw, Search, ShieldAlert, Square, Terminal, Wrench, X } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Block } from '@shared/protocol'
@@ -41,6 +41,28 @@ export const BlockView = memo(function BlockView({ block, sessionId }: { block: 
   }
 })
 
+function Attachments({ items }: { items: NonNullable<Extract<Block, { kind: 'user' }>['attachments']> }) {
+  const { httpUrl, token } = useStore()
+  if (!items.length) return null
+  return (
+    <div className="attachments">
+      {items.map((a) => {
+        const rel = a.path.split('/attachments/')[1]
+        const url = rel ? `${httpUrl}/attachments/${rel}?token=${encodeURIComponent(token)}` : ''
+        return a.isImage && url ? (
+          <a key={a.id} href={url} target="_blank" rel="noreferrer" className="attach-img">
+            <img src={url} alt={a.name} />
+          </a>
+        ) : (
+          <a key={a.id} href={url || undefined} target="_blank" rel="noreferrer" className="attach-file" title={a.path}>
+            <Paperclip size={12} /> {a.name}
+          </a>
+        )
+      })}
+    </div>
+  )
+}
+
 function UserBlock({ block, sessionId }: { block: Extract<Block, { kind: 'user' }>; sessionId: string }) {
   const client = useStore((s) => s.client)
   const [confirm, setConfirm] = useState(false)
@@ -54,6 +76,7 @@ function UserBlock({ block, sessionId }: { block: Extract<Block, { kind: 'user' 
         <div className="bubble">
           <span className="queued-label">In Warteschlange</span>
           {block.text}
+          {block.attachments && <Attachments items={block.attachments} />}
         </div>
       </div>
     )
@@ -84,7 +107,10 @@ function UserBlock({ block, sessionId }: { block: Extract<Block, { kind: 'user' 
           </button>
         )}
       </div>
-      <div className="bubble">{block.text}</div>
+      <div className="bubble">
+        {block.text}
+        {block.attachments && <Attachments items={block.attachments} />}
+      </div>
     </div>
   )
 }

@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { Block, ImportCandidate, ModelOption, ProviderStatus, ProviderUsage, Session, TaskInfo } from '@shared/protocol'
+import type { Attachment, Block, ImportCandidate, ModelOption, ProviderStatus, ProviderUsage, Session, SlashCommandInfo, TaskInfo } from '@shared/protocol'
 import { type AgentProvider, type SessionSink, newId } from './types'
 import { findBin } from '../env'
 
@@ -503,16 +503,45 @@ export class CodexProvider implements AgentProvider {
     return st
   }
 
-  async prompt(session: Session, text: string, sink: SessionSink): Promise<void> {
+  private skillCache = new Map<string, SlashCommandInfo[]>()
+
+  async commands(session: Session): Promise<SlashCommandInfo[]> {
+    await this.ensureServer()
+    const r = await this.request<{ data: Array<{ cwd?: string; skills?: Array<{ name: string; description: string; shortDescription: string | null; path: string | null; enabled: boolean }> }> }>('skills/list', { cwds: [session.cwd] })
+    const out: SlashCommandInfo[] = []
+    for (const entry of r.data ?? []) {
+      for (const sk of entry.skills ?? []) {
+        if (sk.enabled === false) continue
+        out.push({ name: sk.name, description: sk.shortDescription || sk.description, path: sk.path ?? undefined })
+      }
+    }
+    this.skillCache.set(session.id, out)
+    return out
+  }
+
+  async prompt(session: Session, text: string, sink: SessionSink, attachments: Attachment[] = []): Promise<void> {
     const st = await this.ensureThread(session, sink)
     const threadId = this.bySession.get(session.id)!
     const done = new Promise<void>((resolve) => {
       st.resolveTurn = resolve
     })
+    const input: unknown[] = []
+    // "/skill-name rest" → skill input + text, when the name matches a known Codex skill.
+    const m = text.match(/^\/([\w.-]+)\s*([\s\S]*)$/)
+    const skill = m ? this.skillCache.get(session.id)?.find((c) => c.name === m[1]) : undefined
+    let body = text
+    if (skill?.path) {
+      input.push({ type: 'skill', name: skill.name, path: skill.path })
+      body = m![2]
+    }
+    const files = attachments.filter((a) => !a.isImage)
+    if (files.length) body += `\n\nAngehängte Dateien (lokal lesbar):\n${files.map((f) => `- ${f.path}`).join('\n')}`
+    if (body.trim()) input.push({ type: 'text', text: body, text_elements: [] })
+    for (const a of attachments.filter((x) => x.isImage)) input.push({ type: 'localImage', path: a.path })
     try {
       await this.request('turn/start', {
         threadId,
-        input: [{ type: 'text', text, text_elements: [] }],
+        input,
         model: session.model || null,
         effort: session.effort || null,
         approvalPolicy: codexPolicy(session.permissionMode).approvalPolicy,

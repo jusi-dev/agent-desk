@@ -34,6 +34,15 @@ Genehmigungen erteilen, Diffs lesen, Terminal benutzen.
 - `codex` CLI installiert und eingeloggt: `npm i -g @openai/codex && codex login`
 - git
 
+## Lokale Installation nach Änderungen
+
+```bash
+npm run install:local
+```
+
+Baut das Bundle und tauscht `/Applications/Agent Desk.app` aus, ohne eine laufende Instanz zu
+beenden (die alte Version wandert in den Papierkorb). Danach Agent Desk beenden und neu starten.
+
 ## Entwicklung
 
 ```bash
@@ -91,6 +100,19 @@ Berechtigungsmodi:
 Unterhaltung anbieterseitig geforkt (Codex `thread/fork`, Claude `resume` + `forkSession` beim
 ersten Prompt). Beim Wechsel des Agenten wird der bisherige Verlauf als Text (max. 40k Zeichen)
 dem ersten Prompt vorangestellt.
+
+## Anhänge, Slash-Commands, Suche, GitHub
+
+- **Anhänge**: Dateien und Bilder per Drag & Drop oder Einfügen aus der Zwischenablage ins
+  Eingabefeld. Bilder gehen als Bild an den Agenten, andere Dateien werden lokal abgelegt
+  (`data/attachments/<session>/`) und dem Agenten als Pfad genannt.
+- **Slash-Commands**: `/` am Zeilenanfang öffnet die Liste. Claude liefert seine Befehle und Skills
+  über das SDK, Codex seine Skills über `skills/list`; ein Codex-Skill wird als Skill-Input gesendet.
+- **Suche**: Lupe in der Sidebar oder `⌘K`, Volltext über Titel, Nachrichten und Tool-Ausgaben.
+- **GitHub-Tab**: Repository, Branch, PR des aktuellen Branches mit Check-Status, offene PRs und
+  Issues über die `gh`-CLI. Aktionen: Branch pushen, PR erstellen (`gh pr create --fill`),
+  aus einem Issue eine neue Session mit Worktree starten (der Issue-Text wird als erster Prompt
+  gesendet).
 
 ## Rewind
 

@@ -468,3 +468,47 @@ body.dragging [data-drop] { pointer-events: auto; }
 .tab-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; margin-left: 5px; border-radius: 999px; background: var(--ok); color: #fff; font-size: 10.5px; font-weight: 600; }
 .activity { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 12px; max-height: 240px; overflow: auto; }
 .activity-row { overflow-wrap: anywhere; }
+
+/* attachments & drop */
+.chat { position: relative; }
+.chat.drag-over .chat-scroll { opacity: 0.4; }
+.drop-hint { position: absolute; inset: 12px; border: 2px dashed var(--accent); border-radius: 14px; display: flex; align-items: center; justify-content: center; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); z-index: 5; pointer-events: none; }
+.attach-row { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px max(12px, calc((100% - 820px) / 2)) 0; }
+.attach-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px 3px 4px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg-2); font-size: 12px; max-width: 220px; }
+.attach-chip img { width: 28px; height: 28px; object-fit: cover; border-radius: 5px; }
+.attach-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attach-btn { align-self: flex-end; margin-bottom: 4px; }
+.attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.attach-img img { max-width: 240px; max-height: 180px; border-radius: 8px; display: block; border: 1px solid var(--line); }
+.attach-file { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--bg-3); color: var(--fg); text-decoration: none; }
+
+/* slash commands */
+.slash-pop { margin: 0 max(12px, calc((100% - 820px) / 2)) 6px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--shadow); max-height: 280px; overflow-y: auto; padding: 4px; }
+.slash-row { display: grid; grid-template-columns: auto auto 1fr; gap: 8px; align-items: baseline; width: 100%; background: transparent; padding: 6px 10px; border-radius: 8px; text-align: left; }
+.slash-row.active { background: var(--bg-3); }
+.slash-name { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; color: var(--accent); }
+.slash-desc { font-size: 12px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* search */
+.search-modal { padding: 12px; }
+.search-list { margin-top: 10px; max-height: 60vh; overflow-y: auto; display: flex; flex-direction: column; }
+.search-row { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: center; width: 100%; background: transparent; padding: 8px 10px; border-radius: 8px; text-align: left; }
+.search-row:hover { background: var(--bg-3); }
+.search-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-snippet { grid-column: 2 / 4; font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere; }
+
+/* github */
+.gh { padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.gh-head { display: flex; align-items: flex-start; gap: 8px; }
+.gh-repo a { font-weight: 600; color: var(--fg); text-decoration: none; }
+.gh-section { display: flex; flex-direction: column; gap: 6px; }
+.gh-section h3 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--fg-3); }
+.gh-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg-2); font-size: 13px; }
+.gh-row a { color: var(--fg); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh-row .chip { margin-left: 6px; font-size: 11px; padding: 1px 7px; }
+.checks { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; white-space: nowrap; }
+.checks.success { color: var(--ok); }
+.checks.failure { color: var(--err); }
+.checks.pending { color: var(--warn); }
+.sys.info { color: var(--fg-2); }
+.sys a { color: var(--accent); }

@@ -46,6 +46,69 @@ export interface Session {
   imported?: boolean
 }
 
+export interface Attachment {
+  id: string
+  name: string
+  mime: string
+  size: number
+  /** Absolute path on the Mac running Agent Desk. */
+  path: string
+  isImage: boolean
+}
+
+export interface SlashCommandInfo {
+  name: string
+  description: string
+  hint?: string
+  /** Codex skills carry a path that is sent as a skill input. */
+  path?: string
+}
+
+export interface SearchHit {
+  sessionId: string
+  title: string
+  provider: Provider
+  blockId: string
+  kind: string
+  snippet: string
+  ts: number
+}
+
+export interface GitHubPr {
+  number: number
+  title: string
+  url: string
+  state: string
+  isDraft: boolean
+  headRefName: string
+  author?: string
+  checks?: 'success' | 'failure' | 'pending' | 'none'
+  updatedAt?: string
+}
+
+export interface GitHubIssue {
+  number: number
+  title: string
+  url: string
+  labels: string[]
+  updatedAt?: string
+}
+
+export interface GitHubInfo {
+  sessionId: string
+  repo?: string
+  repoUrl?: string
+  defaultBranch?: string
+  branch?: string
+  ahead?: number
+  dirty?: number
+  currentPr?: GitHubPr
+  prs: GitHubPr[]
+  issues: GitHubIssue[]
+  error?: string
+  loading?: boolean
+}
+
 export interface TaskInfo {
   id: string
   description: string
@@ -91,6 +154,7 @@ export type Block =
       snapshot?: string
       /** Waiting until the current turn finishes. */
       queued?: boolean
+      attachments?: Attachment[]
     }
   | { kind: 'assistant'; id: string; ts: number; text: string; streaming?: boolean }
   | { kind: 'thinking'; id: string; ts: number; text: string; streaming?: boolean }
@@ -256,7 +320,11 @@ export type ClientMessage =
   | { t: 'session.rewind'; sessionId: string; blockId: string; restoreFiles: boolean }
   | { t: 'session.archive'; id: string; archived: boolean }
   | { t: 'models.list' }
-  | { t: 'prompt'; sessionId: string; text: string }
+  | { t: 'prompt'; sessionId: string; text: string; attachments?: { name: string; mime: string; data: string }[] }
+  | { t: 'commands.list'; sessionId: string }
+  | { t: 'search'; query: string }
+  | { t: 'github.info'; sessionId: string }
+  | { t: 'github.action'; sessionId: string; action: 'push' | 'pr.create' | 'session.fromIssue'; number?: number; provider?: Provider; useWorktree?: boolean; req?: string }
   | { t: 'interrupt'; sessionId: string }
   | { t: 'queue.remove'; sessionId: string; blockId: string }
   | { t: 'question.answer'; sessionId: string; requestId: string; answers: Record<string, string> }
@@ -304,6 +372,10 @@ export type ServerMessage =
   | { t: 'models'; models: Record<Provider, ModelOption[]> }
   | { t: 'usage'; usage: ProviderUsage[] }
   | { t: 'session.rewound'; sessionId: string; text: string; error?: string }
+  | { t: 'commands'; sessionId: string; commands: SlashCommandInfo[] }
+  | { t: 'search.results'; query: string; results: SearchHit[] }
+  | { t: 'github.info'; info: GitHubInfo }
+  | { t: 'github.result'; sessionId: string; action: string; ok: boolean; message: string; url?: string }
   | { t: 'notify'; sessionId: string; title: string; body: string; kind: 'done' | 'approval' | 'error' }
   | { t: 'error'; message: string }
 

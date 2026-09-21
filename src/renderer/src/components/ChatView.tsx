@@ -1,12 +1,36 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, ListPlus, Square } from 'lucide-react'
+import { ArrowUp, ListPlus, Paperclip, Square, X } from 'lucide-react'
 import type { Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
 import { BlockView } from './Blocks'
 import { ComposerBar } from './ComposerBar'
 
 export function ChatView({ session }: { session: Session }) {
-  const { client, blocks, drafts, setDraft } = useStore()
+  const { client, blocks, drafts, setDraft, commands } = useStore()
+  const [files, setFiles] = useState<{ name: string; mime: string; data: string; preview?: string }[]>([])
+  const [dragOver, setDragOver] = useState(false)
+  const [slashIdx, setSlashIdx] = useState(0)
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  const addFiles = (list: FileList | File[]) => {
+    for (const f of Array.from(list).slice(0, 10)) {
+      if (f.size > 20 * 1024 * 1024) continue
+      const reader = new FileReader()
+      reader.onload = () => {
+        const url = String(reader.result)
+        const data = url.slice(url.indexOf(',') + 1)
+        const mime = f.type || 'application/octet-stream'
+        setFiles((prev) => [...prev, { name: f.name || `bild-${Date.now()}.png`, mime, data, preview: mime.startsWith('image/') ? url : undefined }])
+      }
+      reader.readAsDataURL(f)
+    }
+  }
+  const onPaste = (e: React.ClipboardEvent) => {
+    const items = Array.from(e.clipboardData.items).filter((i) => i.kind === 'file')
+    if (items.length === 0) return
+    e.preventDefault()
+    addFiles(items.map((i) => i.getAsFile()!).filter(Boolean))
+  }
   const list = blocks[session.id]
   // Drafts live in the store (and localStorage) so switching sessions keeps unsent text.
   const text = drafts[session.id] ?? ''
@@ -29,16 +53,42 @@ export function ChatView({ session }: { session: Session }) {
 
   const send = () => {
     const t = text.trim()
-    if (!t || !client) return
-    client.send({ t: 'prompt', sessionId: session.id, text: t })
+    if ((!t && files.length === 0) || !client) return
+    client.send({ t: 'prompt', sessionId: session.id, text: t, attachments: files.map(({ name, mime, data }) => ({ name, mime, data })) })
     setText('')
+    setFiles([])
     stick.current = true
   }
+
+  // Slash-command popover: "/" at the start, no whitespace yet.
+  const slashMatch = text.match(/^\/([\w.:-]*)$/)
+  const cmdList = commands[session.id]
+  useEffect(() => {
+    if (slashMatch && !cmdList) client?.send({ t: 'commands.list', sessionId: session.id })
+  }, [slashMatch ? 1 : 0, cmdList, client, session.id])
+  const slashHits = slashMatch ? (cmdList ?? []).filter((c) => c.name.toLowerCase().startsWith(slashMatch[1].toLowerCase())).slice(0, 12) : []
+  useEffect(() => setSlashIdx(0), [slashMatch?.[1]])
+  const pickSlash = (name: string) => setText(`/${name} `)
 
   const busy = session.status === 'running' || session.status === 'waiting'
 
   return (
-    <div className="chat">
+    <div
+      className={`chat ${dragOver ? 'drag-over' : ''}`}
+      onDragOver={(e) => {
+        e.preventDefault()
+        if (!dragOver) setDragOver(true)
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false)
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        setDragOver(false)
+        if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files)
+      }}
+    >
+      {dragOver && <div className="drop-hint">Dateien oder Bilder hier ablegen</div>}
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         {!list && <div className="dim pad">Lade…</div>}
         {list?.length === 0 && (
@@ -56,8 +106,38 @@ export function ChatView({ session }: { session: Session }) {
         {list?.slice(-limit).map((b) => <BlockView key={b.id} block={b} sessionId={session.id} />)}
       </div>
       <div className="composer-wrap">
+      {files.length > 0 && (
+        <div className="attach-row">
+          {files.map((f, i) => (
+            <span key={i} className="attach-chip" title={f.name}>
+              {f.preview ? <img src={f.preview} alt="" /> : <Paperclip size={12} />}
+              <span className="attach-name">{f.name}</span>
+              <button className="icon tiny" onClick={() => setFiles(files.filter((_, j) => j !== i))}>
+                <X size={11} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {slashHits.length > 0 && (
+        <div className="slash-pop">
+          {slashHits.map((c, i) => (
+            <button key={c.name} className={`slash-row ${i === slashIdx ? 'active' : ''}`} onMouseEnter={() => setSlashIdx(i)} onClick={() => pickSlash(c.name)}>
+              <span className="slash-name">/{c.name}</span>
+              {c.hint && <span className="dim small">{c.hint}</span>}
+              <span className="slash-desc">{c.description}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {slashMatch && cmdList && cmdList.length === 0 && <div className="slash-pop dim small pad-s">Keine Befehle oder Skills gefunden.</div>}
       <div className="composer">
+        <input ref={fileInput} type="file" multiple hidden onChange={(e) => e.target.files && (addFiles(e.target.files), (e.target.value = ''))} />
+        <button className="icon attach-btn" title="Datei anhängen" onClick={() => fileInput.current?.click()}>
+          <Paperclip size={16} />
+        </button>
         <textarea
+          onPaste={onPaste}
           value={text}
           style={{ height }}
           onMouseUp={(e) => {
@@ -70,13 +150,18 @@ export function ChatView({ session }: { session: Session }) {
           onChange={(e) => setText(e.target.value)}
           placeholder={busy ? 'Nachricht in die Warteschlange stellen…' : 'Was soll der Agent tun?'}
           onKeyDown={(e) => {
+            if (slashHits.length > 0) {
+              if (e.key === 'ArrowDown') return (e.preventDefault(), setSlashIdx((slashIdx + 1) % slashHits.length))
+              if (e.key === 'ArrowUp') return (e.preventDefault(), setSlashIdx((slashIdx - 1 + slashHits.length) % slashHits.length))
+              if (e.key === 'Tab' || e.key === 'Enter') return (e.preventDefault(), pickSlash(slashHits[slashIdx].name))
+            }
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
               send()
             }
           }}
         />
-        {busy && text.trim() ? (
+        {busy && (text.trim() || files.length) ? (
           <button className="primary send" onClick={send} title="In Warteschlange (Enter)">
             <ListPlus size={17} />
           </button>
@@ -85,7 +170,7 @@ export function ChatView({ session }: { session: Session }) {
             <Square size={14} fill="currentColor" />
           </button>
         ) : (
-          <button className="primary send" onClick={send} disabled={!text.trim()} title="Senden (Enter)">
+          <button className="primary send" onClick={send} disabled={!text.trim() && files.length === 0} title="Senden (Enter)">
             <ArrowUp size={17} />
           </button>
         )}

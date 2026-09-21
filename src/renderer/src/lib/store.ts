@@ -1,11 +1,17 @@
 import { create } from 'zustand'
-import type { Block, DiffFile, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, ServerMessage, Session } from '@shared/protocol'
+import type { Block, DiffFile, GitHubInfo, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, SearchHit, ServerMessage, Session, SlashCommandInfo } from '@shared/protocol'
 import type { Client } from './ws'
 
-export type Tab = 'chat' | 'diff' | 'terminal' | 'tasks'
+export type Tab = 'chat' | 'diff' | 'terminal' | 'tasks' | 'github'
 
 interface State {
   client: Client | null
+  httpUrl: string
+  token: string
+  commands: Record<string, SlashCommandInfo[]>
+  searchResults: { query: string; results: SearchHit[] } | null
+  github: Record<string, GitHubInfo>
+  githubResult: { sessionId: string; ok: boolean; message: string; url?: string } | null
   connection: 'connecting' | 'open' | 'closed' | 'unauthorized'
   isDesktop: boolean
   version: string
@@ -25,12 +31,12 @@ interface State {
   providers: ProviderStatus[]
   projects: { recent: string[]; home: string }
   fsList: { path: string; dirs: string[]; isGitRepo: boolean; error?: string } | null
-  dialog: 'none' | 'new' | 'remote' | 'import' | 'usage'
+  dialog: 'none' | 'new' | 'remote' | 'import' | 'usage' | 'search'
   lastError: string | null
   drafts: Record<string, string>
   setDraft(sessionId: string, text: string): void
 
-  setClient(c: Client, isDesktop: boolean): void
+  setClient(c: Client, isDesktop: boolean, httpUrl: string, token: string): void
   setConnection(s: State['connection']): void
   handle(msg: ServerMessage): void
   select(id: string | null): void
@@ -61,6 +67,12 @@ function flushDeltas(): void {
 
 export const useStore = create<State>((set, get) => ({
   client: null,
+  httpUrl: '',
+  token: '',
+  commands: {},
+  searchResults: null,
+  github: {},
+  githubResult: null,
   connection: 'connecting',
   isDesktop: false,
   version: '',
@@ -91,7 +103,7 @@ export const useStore = create<State>((set, get) => ({
       return { drafts }
     }),
 
-  setClient: (client, isDesktop) => set({ client, isDesktop }),
+  setClient: (client, isDesktop, httpUrl, token) => set({ client, isDesktop, httpUrl, token }),
   setConnection: (connection) => set({ connection }),
   select: (id) => {
     if (id) localStorage.setItem('agentDesk.active', id)
@@ -183,6 +195,18 @@ export const useStore = create<State>((set, get) => ({
         break
       case 'error':
         set({ lastError: msg.message })
+        break
+      case 'commands':
+        set({ commands: { ...s.commands, [msg.sessionId]: msg.commands } })
+        break
+      case 'search.results':
+        set({ searchResults: { query: msg.query, results: msg.results } })
+        break
+      case 'github.info':
+        set({ github: { ...s.github, [msg.info.sessionId]: msg.info } })
+        break
+      case 'github.result':
+        set({ githubResult: { sessionId: msg.sessionId, ok: msg.ok, message: msg.message, url: msg.url } })
         break
       case 'session.rewound': {
         if (msg.error) set({ lastError: msg.error })
