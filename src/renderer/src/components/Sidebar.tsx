@@ -245,9 +245,6 @@ export function Sidebar() {
         <button className="ghost with-icon" title="Sessions importieren" onClick={() => setDialog('import')}>
           <Download size={15} />
         </button>
-        <button className="ghost with-icon" title="Kontingent" onClick={() => setDialog('usage')}>
-          <Gauge size={15} />
-        </button>
         <span className="tools-wrap">
           <button className="ghost with-icon" title="Werkzeuge" onClick={(e) => (e.stopPropagation(), setTools(!tools))}>
             <LayoutGrid size={15} />
@@ -272,8 +269,8 @@ export function Sidebar() {
         <button className="ghost with-icon" title="Vom Handy steuern" onClick={() => setDialog('remote')}>
           <Smartphone size={15} />
         </button>
-        <span className="dim small grow right">
-          <span className={`conn ${connection}`} /> v{version || '…'}
+        <span className="dim small grow right version" title={connection === 'open' ? 'Verbunden' : 'Getrennt'}>
+          <span className={`conn ${connection}`} />v{version || '…'}
         </span>
       </div>
     </aside>

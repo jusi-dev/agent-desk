@@ -146,7 +146,9 @@ select.input { appearance: none; padding-right: 26px; }
 .menu button:hover { background: var(--bg-3); }
 .menu-title { font-size: 11px; color: var(--fg-3); padding: 4px 10px 2px; text-transform: uppercase; letter-spacing: 0.05em; }
 .new-group { display: flex; align-items: center; gap: 6px; padding: 8px 6px 6px; color: var(--fg-3); }
-.sidebar-foot { display: flex; align-items: center; gap: 2px; padding: 8px 10px; border-top: 1px solid var(--line); }
+.sidebar-foot { display: flex; align-items: center; gap: 0; padding: 6px 8px; border-top: 1px solid var(--line); }
+.sidebar-foot .ghost { padding: 6px 7px; }
+.sidebar-foot .version { white-space: nowrap; flex: 1; min-width: 52px; }
 .conn { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--fg-3); margin-right: 4px; }
 .conn.open { background: var(--ok); }
 .conn.closed, .conn.unauthorized { background: var(--err); }
@@ -406,7 +408,8 @@ body.dragging [data-drop] { pointer-events: auto; }
 .tunnel .ok { color: var(--ok); }
 
 /* usage mini */
-.usage-mini { display: flex; flex-direction: column; gap: 5px; padding: 8px 12px 4px; border-top: 1px solid var(--line); cursor: pointer; }
+.usage-mini { display: flex; flex-direction: column; gap: 5px; padding: 8px 12px 6px; border-top: 1px solid var(--line); cursor: pointer; }
+.usage-mini::after { content: 'Kontingent · Details'; font-size: 10.5px; color: var(--fg-3); }
 .usage-mini:hover { background: var(--bg-3); }
 .usage-mini .um-row { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--fg-3); }
 .usage-mini .bar { flex: 1; height: 4px; }
