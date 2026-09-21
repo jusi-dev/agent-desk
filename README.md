@@ -179,9 +179,11 @@ Importierte Sessions behalten ihre Provider-ID und werden beim nächsten Prompt 
 
 Das Globus-Symbol im Session-Header öffnet rechts ein Panel mit einem echten, in Agent Desk
 eingebetteten Browser (Electron-Webviews, Profil `persist:agent-browser`, Logins bleiben über
-Sessions und Agenten erhalten). Unter dem Eingabefeld „Browser“ einschalten, dann bekommt der
-Agent genau diese Tabs als MCP-Server `agent_desk_browser` (Playwright MCP). Claude erhält den
-Server pro Session, Codex global in `~/.codex/config.toml`.
+Sessions und Agenten erhalten). Der Agent hat diese Tabs standardmässig als MCP-Server
+`agent_desk_browser` (Playwright MCP) und bekommt im System-Prompt die Anweisung, für alles im
+Web ausschliesslich diesen Browser zu benutzen statt selbst Playwright oder Chrome zu starten.
+„Browser“ unter dem Eingabefeld schaltet das pro Session ab. Claude erhält den Server pro Session,
+Codex global in `~/.codex/config.toml` plus Developer-Instructions.
 
 Technik: Electron startet mit `--remote-debugging-port` (Loopback, Standard 47822,
 `AGENT_DESK_BROWSER_PORT`). Davor sitzt ein filternder CDP-Proxy (`src/main/core/browser.ts`), der

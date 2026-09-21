@@ -85,7 +85,7 @@ export class ElectronBrowserPane implements BrowserBackend {
   }
 
   async mcpEndpoint(): Promise<string> {
-    await this.ensure()
+    // No tab is created here: Playwright MCP asks for one (Target.createTarget) when it needs it.
     return this.proxy.start()
   }
 

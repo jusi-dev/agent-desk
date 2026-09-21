@@ -335,6 +335,9 @@ export interface UsageStats {
   perSession: { id: string; title: string; provider: Provider; turns: number; costUsd: number; tokens: number; lastAt: number }[]
 }
 
+/** Instruction both agents get so they use the embedded browser instead of launching their own. */
+export const BROWSER_GUIDE = 'Agent Desk stellt dir einen eingebetteten Browser bereit (MCP-Server agent_desk_browser mit Tools wie browser_navigate, browser_snapshot, browser_click, browser_type, browser_fill_form, browser_press_key, browser_tabs, browser_take_screenshot, browser_wait_for, browser_evaluate, browser_navigate_back). Wenn der Benutzer etwas im Browser, auf einer Webseite oder online erledigt haben will, benutze ausschliesslich diese Tools; die Seiten sind für den Benutzer live im Browser-Panel sichtbar und Logins bleiben erhalten. Starte niemals einen eigenen Browser, installiere kein Playwright, Puppeteer oder Chrome und verwende keine Skripte dafür. Öffne mit browser_tabs bei Bedarf einen neuen Tab, statt den aktuellen Tab des Benutzers zu übernehmen.'
+
 export interface BrowserStatus {
   running: boolean
   available: boolean

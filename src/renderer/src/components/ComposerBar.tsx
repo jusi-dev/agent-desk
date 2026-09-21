@@ -113,9 +113,9 @@ export function ComposerBar({ session }: { session: Session }) {
         </Popover>
       </div>
       <button
-        className={`cb-btn ${session.browser ? 'on' : ''}`}
-        title={session.browser ? 'Browser für den Agenten aktiv (klicken zum Abschalten)' : 'Dem Agenten den gemeinsamen Browser geben (Playwright MCP)'}
-        onClick={() => client?.send({ t: 'session.settings', id: session.id, browser: !session.browser })}
+        className={`cb-btn ${session.browser !== false ? 'on' : ''}`}
+        title={session.browser !== false ? 'Der Agent darf den eingebetteten Browser benutzen (klicken zum Abschalten)' : 'Browser für den Agenten abgeschaltet (klicken zum Einschalten)'}
+        onClick={() => client?.send({ t: 'session.settings', id: session.id, browser: session.browser === false })}
       >
         <Globe size={13} /> Browser
       </button>

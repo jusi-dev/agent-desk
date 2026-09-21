@@ -138,7 +138,7 @@ export class CoreServer {
       for (const c of this.browserSubs) if (c.readyState === WebSocket.OPEN) c.send(msg)
     }
     const browserMcp = async (session: Session): Promise<Record<string, McpSpec>> => {
-      if (!session.browser) return {}
+      if (session.browser === false) return {}
       const endpoint = await this.browser.mcpEndpoint()
       return { agent_desk_browser: mcpServerSpec(playwrightMcpCli(), endpoint) }
     }
@@ -290,8 +290,7 @@ export class CoreServer {
         if (msg.model !== undefined) patch.model = msg.model || undefined
         if (msg.effort !== undefined) patch.effort = msg.effort || undefined
         if (msg.permissionMode !== undefined) patch.permissionMode = msg.permissionMode || undefined
-        if (msg.browser !== undefined) patch.browser = msg.browser || undefined
-        if (msg.browser) void this.browser.ensure().catch((e) => this.send(ws, { t: 'error', message: (e as Error).message }))
+        if (msg.browser !== undefined) patch.browser = msg.browser === null ? undefined : msg.browser
         this.patchSession(msg.id, patch)
         // Settings apply on the next prompt: end an idle provider process so it restarts with them.
         const s = this.store.get(msg.id)

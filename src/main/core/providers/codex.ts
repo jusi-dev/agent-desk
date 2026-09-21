@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { Attachment, Block, ImportCandidate, ModelOption, ProviderStatus, ProviderUsage, Session, SlashCommandInfo, TaskInfo, McpServerEntry } from '@shared/protocol'
+import { BROWSER_GUIDE, type Attachment, type Block, type ImportCandidate, type ModelOption, type ProviderStatus, type ProviderUsage, type Session, type SlashCommandInfo, type TaskInfo, type McpServerEntry } from '@shared/protocol'
 import { type AgentProvider, type McpSpec, type SessionSink, newId } from './types'
 import { findBin } from '../env'
 
@@ -476,7 +476,7 @@ export class CodexProvider implements AgentProvider {
       st.sink = sink
       return st
     }
-    const common = { cwd: session.cwd, ...codexPolicy(session.permissionMode), model: session.model || null }
+    const common = { cwd: session.cwd, ...codexPolicy(session.permissionMode), model: session.model || null, developerInstructions: this.browserGuide }
     let threadId: string
     if (session.providerSessionId) {
       try {
@@ -560,9 +560,12 @@ export class CodexProvider implements AgentProvider {
   extraMcp?: (session: Session) => Promise<Record<string, McpSpec>>
 
   /** Codex has no per-thread MCP servers: register the browser globally in config.toml and reload. */
+  private browserGuide: string | null = null
+
   private async syncExtraMcp(session: Session): Promise<void> {
     if (!this.extraMcp) return
     const extra = await this.extraMcp(session)
+    this.browserGuide = Object.keys(extra).length ? BROWSER_GUIDE : null
     for (const [name, spec] of Object.entries(extra)) {
       await this.request('config/value/write', { keyPath: `mcp_servers.${name}`, value: { command: spec.command, args: spec.args, env: spec.env, enabled: true }, mergeStrategy: 'replace' }).catch((e) => console.warn('[codex] mcp write failed', (e as Error).message))
     }

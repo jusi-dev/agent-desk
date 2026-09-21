@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import type { Attachment, Block, ModelOption, ProviderStatus, ProviderUsage, Session, SlashCommandInfo, TaskInfo, UsageWindow, McpServerEntry } from '@shared/protocol'
+import { BROWSER_GUIDE, type Attachment, type Block, type ModelOption, type ProviderStatus, type ProviderUsage, type Session, type SlashCommandInfo, type TaskInfo, type UsageWindow, type McpServerEntry } from '@shared/protocol'
 import { type AgentProvider, type McpSpec, type SessionSink, ResumeFailedError, newId } from './types'
 import { findBin } from '../env'
 
@@ -249,7 +249,7 @@ export class ClaudeProvider implements AgentProvider {
       model: session.model || undefined,
       effort: (session.effort as Options['effort']) || undefined,
       settingSources: ['user', 'project', 'local'],
-      systemPrompt: { type: 'preset', preset: 'claude_code' },
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: Object.keys(extra).length ? BROWSER_GUIDE : undefined },
       env: { ...process.env, CLAUDE_CODE_ENABLE_ASK_USER_QUESTION_TOOL: '1' },
       mcpServers: Object.keys(extra).length ? Object.fromEntries(Object.entries(extra).map(([k, v]) => [k, { type: 'stdio' as const, command: v.command, args: v.args, env: v.env }])) : undefined,
       canUseTool: async (toolName, input, { signal }) => {
