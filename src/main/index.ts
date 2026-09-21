@@ -4,10 +4,15 @@ import { existsSync } from 'node:fs'
 import { CoreServer } from './core/server'
 import { loadConfig } from './core/config'
 import { fixPath, scrubInheritedAgentEnv } from './core/env'
+import { ElectronBrowserPane } from './browser-pane'
 
 scrubInheritedAgentEnv()
 fixPath()
 app.setName('Agent Desk')
+// Agents drive the in-app browser through a filtered CDP proxy on top of this loopback port.
+const BROWSER_DEBUG_PORT = Number(process.env.AGENT_DESK_BROWSER_PORT) || 47822
+app.commandLine.appendSwitch('remote-debugging-port', String(BROWSER_DEBUG_PORT))
+app.commandLine.appendSwitch('remote-allow-origins', '*')
 // Keep the data directory stable regardless of the display name.
 app.setPath('userData', join(app.getPath('appData'), 'agent-desk'))
 
@@ -59,7 +64,9 @@ app.whenReady().then(async () => {
   })
 
   const rendererDir = join(import.meta.dirname, '../renderer')
-  core = new CoreServer(existsSync(join(rendererDir, 'index.html')) ? rendererDir : null, app.getVersion())
+  const pane = new ElectronBrowserPane(() => win, BROWSER_DEBUG_PORT)
+  ipcMain.on('browser-bounds', (_e, b: { x: number; y: number; width: number; height: number } | null) => pane.setBounds(b))
+  core = new CoreServer(existsSync(join(rendererDir, 'index.html')) ? rendererDir : null, app.getVersion(), pane)
   core.onOpenExternal = (url) => void shell.openExternal(url)
   core.onNotify = ({ title, body, sessionId }) => {
     if (win?.isFocused()) return

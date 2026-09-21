@@ -177,18 +177,20 @@ Importierte Sessions behalten ihre Provider-ID und werden beim nächsten Prompt 
 
 ## Browser für die Agenten
 
-Unter dem Eingabefeld „Browser“ einschalten: Agent Desk startet ein eigenes, unsichtbares Chrome
-(Google Chrome, Chromium, Brave oder Edge; Profil unter `~/.agent-desk/browser-profile`, Logins
-bleiben über Sessions und Agenten hinweg erhalten) und gibt es dem Agenten als MCP-Server
-`agent_desk_browser` (Playwright MCP über den CDP-Endpunkt). Claude bekommt den Server pro Session,
-Codex global in `~/.codex/config.toml`. Das Globus-Symbol im Session-Header öffnet rechts ein
-Panel (breite per Ziehen einstellbar, auf dem Handy bildschirmfüllend) mit dem Live-Screencast
-desselben Chrome; Klicks, Tastatur, Scrollen, URL-Leiste und Tabs funktionieren dort.
-`AGENT_DESK_BROWSER_BIN` erzwingt einen Browser-Pfad; das Fenster-Symbol in der Browser-Leiste
-schaltet auf ein zusätzliches sichtbares Chrome-Fenster um (`browserWindowed` in der config.json).
+Das Globus-Symbol im Session-Header öffnet rechts ein Panel mit einem echten, in Agent Desk
+eingebetteten Browser (Electron-Webviews, Profil `persist:agent-browser`, Logins bleiben über
+Sessions und Agenten erhalten). Unter dem Eingabefeld „Browser“ einschalten, dann bekommt der
+Agent genau diese Tabs als MCP-Server `agent_desk_browser` (Playwright MCP). Claude erhält den
+Server pro Session, Codex global in `~/.codex/config.toml`.
 
-Links im Chat: Klick öffnet die Seite im Browser-Tab von Agent Desk, Cmd-Klick, Ctrl-Klick oder
-Mittelklick im normalen Browser des Systems. Das App-Fenster selbst navigiert nie weg.
+Technik: Electron startet mit `--remote-debugging-port` (Loopback, Standard 47822,
+`AGENT_DESK_BROWSER_PORT`). Davor sitzt ein filternder CDP-Proxy (`src/main/core/browser.ts`), der
+den Agenten nur die Browser-Tabs zeigt, nie das App-Fenster, und „neuer Tab“ an das Panel
+delegiert, weil Electron `Target.createTarget` nicht unterstützt. Remote-Clients (Handy) sehen
+dasselbe Panel als Screencast und können es bedienen.
+
+Links im Chat: Klick öffnet die Seite im Browser-Panel, Cmd-Klick, Ctrl-Klick oder Mittelklick im
+normalen Browser des Systems. Das App-Fenster selbst navigiert nie weg.
 
 ## Diff-Review
 

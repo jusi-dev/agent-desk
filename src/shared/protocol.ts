@@ -337,8 +337,6 @@ export interface UsageStats {
 
 export interface BrowserStatus {
   running: boolean
-  /** True when Chrome runs as a visible window instead of only inside the app. */
-  windowed?: boolean
   available: boolean
   endpoint?: string
   error?: string
@@ -424,7 +422,6 @@ export type ClientMessage =
   | { t: 'browser.closeTab'; pageId: string }
   | { t: 'browser.input'; ev: BrowserInput }
   | { t: 'link.open'; url: string; external: boolean }
-  | { t: 'browser.setVisible'; visible: boolean }
   | { t: 'session.settings'; id: string; model?: string | null; effort?: string | null; permissionMode?: string | null; browser?: boolean | null }
   | { t: 'session.fork'; req: string; input: ForkSessionInput }
   | { t: 'session.rewind'; sessionId: string; blockId: string; restoreFiles: boolean }

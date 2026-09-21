@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppWindow, ArrowLeft, ArrowRight, Plus, RotateCw, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Plus, RotateCw, X } from 'lucide-react'
 import type { BrowserInput } from '@shared/protocol'
 import { useStore } from '../lib/store'
 
@@ -10,7 +10,31 @@ const KEYS: Record<string, number> = { Enter: 13, Backspace: 8, Tab: 9, Escape: 
  * pointer and keyboard events sent back. Works identically on the phone.
  */
 export function BrowserView({ visible }: { visible: boolean }) {
-  const { client, browser, browserFrame } = useStore()
+  const { client, browser, browserFrame, isDesktop } = useStore()
+  const stage = useRef<HTMLDivElement>(null)
+
+  // Desktop: the native web view is positioned by the main process over this placeholder.
+  useEffect(() => {
+    if (!isDesktop || !visible) {
+      window.agentDesk?.browserBounds(null)
+      return
+    }
+    const report = () => {
+      const r = stage.current?.getBoundingClientRect()
+      if (r) window.agentDesk?.browserBounds({ x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) })
+    }
+    report()
+    const ro = new ResizeObserver(report)
+    if (stage.current) ro.observe(stage.current)
+    window.addEventListener('resize', report)
+    const iv = setInterval(report, 500)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', report)
+      clearInterval(iv)
+      window.agentDesk?.browserBounds(null)
+    }
+  }, [isDesktop, visible])
   const img = useRef<HTMLImageElement>(null)
   const wrap = useRef<HTMLDivElement>(null)
   const [url, setUrl] = useState('')
@@ -19,9 +43,13 @@ export function BrowserView({ visible }: { visible: boolean }) {
 
   useEffect(() => {
     if (!client) return
+    if (isDesktop) {
+      client.send({ t: 'browser.start' })
+      return
+    }
     client.send({ t: 'browser.subscribe', on: visible })
     return () => client.send({ t: 'browser.subscribe', on: false })
-  }, [client, visible])
+  }, [client, visible, isDesktop])
 
   useEffect(() => {
     if (!editing) setUrl(active?.url ?? '')
@@ -93,16 +121,10 @@ export function BrowserView({ visible }: { visible: boolean }) {
         <button className="icon tiny" disabled={!browser?.active} onClick={() => browser?.active && client?.send({ t: 'browser.closeTab', pageId: browser.active })} title="Tab schliessen">
           <X size={14} />
         </button>
-        <button
-          className={`icon tiny ${browser?.windowed ? 'on' : ''}`}
-          title={browser?.windowed ? 'Läuft als eigenes Chrome-Fenster; klicken für nur in Agent Desk' : 'Nur in Agent Desk; klicken für zusätzliches Chrome-Fenster'}
-          onClick={() => client?.send({ t: 'browser.setVisible', visible: !browser?.windowed })}
-        >
-          <AppWindow size={14} />
-        </button>
       </div>
-      <div className="browser-stage" onClick={() => wrap.current?.focus()}>
-        {!browser?.running && (
+      <div className="browser-stage" ref={stage} onClick={() => wrap.current?.focus()}>
+        {isDesktop && !browser?.tabs.length && <div className="dim pad center">Kein Tab offen. Adresse eingeben oder einen Link im Chat anklicken.</div>}
+        {!isDesktop && !browser?.running && (
           <div className="empty">
             <p>{browser?.error ?? (browser && !browser.available ? 'Kein Chrome gefunden. Google Chrome installieren.' : 'Der gemeinsame Agent-Browser läuft noch nicht.')}</p>
             <button className="primary" disabled={browser ? !browser.available : false} onClick={() => client?.send({ t: 'browser.start' })}>
@@ -111,8 +133,8 @@ export function BrowserView({ visible }: { visible: boolean }) {
             <span className="dim small">Läuft unsichtbar und wird hier angezeigt. Unter dem Eingabefeld „Browser“ einschalten, damit der Agent ihn benutzen darf.</span>
           </div>
         )}
-        {browser?.running && !browserFrame && <div className="dim pad center">Warte auf Bild… {browser.tabs.length === 0 && 'Kein Tab offen.'}</div>}
-        {browser?.running && browserFrame && (
+        {!isDesktop && browser?.running && !browserFrame && <div className="dim pad center">Warte auf Bild… {browser.tabs.length === 0 && 'Kein Tab offen.'}</div>}
+        {!isDesktop && browser?.running && browserFrame && (
           <img
             ref={img}
             className="browser-frame"

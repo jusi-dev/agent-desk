@@ -13,10 +13,8 @@ export interface AppConfig {
   /** Cloudflare named tunnel (Zero Trust dashboard token) and its public hostname. */
   cloudflareTunnelToken?: string
   cloudflareHostname?: string
-  /** Remote-debugging port of the shared agent browser and whether it runs headless. */
+  /** Electron remote-debugging port (loopback) the agent browser proxy connects to. */
   browserPort?: number
-  /** Show the agent browser as a real Chrome window (default: only inside the app). */
-  browserWindowed?: boolean
 }
 
 export function dataDir(): string {

@@ -36,7 +36,7 @@ import { CodexProvider } from './providers/codex'
 import { loadClaudeSession, scanClaudeSessions } from './import/claude'
 import { TunnelManager } from './tunnel'
 import { Automations } from './automations'
-import { BrowserHost } from './browser'
+import { mcpServerSpec, type BrowserBackend } from './browser'
 import { scanCodexAutomations } from './import/automations'
 import { loadConfig as cfgLoad, saveConfig, readJson, writeJson } from './config'
 import { dropSnapshots, restoreSnapshot, takeSnapshot } from './git/snapshot'
@@ -116,7 +116,7 @@ export class CoreServer {
   private version: string
   private tunnels: TunnelManager
   private automations: Automations
-  private browser = new BrowserHost()
+  private browser!: BrowserBackend
   private browserSubs = new Set<WebSocket>()
   private prompts: SavedPrompt[] = readJson<SavedPrompt[]>('prompts.json', [])
   /** Host hook (Electron main) for native notifications. */
@@ -126,10 +126,12 @@ export class CoreServer {
 
   constructor(
     private staticDir: string | null,
-    version: string
+    version: string,
+    browser: BrowserBackend
   ) {
     this.version = version
     this.providers = { claude: this.claude, codex: this.codex }
+    this.browser = browser
     this.browser.onStatus = (status) => this.broadcast({ t: 'browser.status', status })
     this.browser.onFrame = (pageId, data, meta) => {
       const msg = JSON.stringify({ t: 'browser.frame', pageId, data, meta })
@@ -137,8 +139,8 @@ export class CoreServer {
     }
     const browserMcp = async (session: Session): Promise<Record<string, McpSpec>> => {
       if (!session.browser) return {}
-      await this.browser.ensure()
-      return { agent_desk_browser: this.browser.mcpServer(playwrightMcpCli()) }
+      const endpoint = await this.browser.mcpEndpoint()
+      return { agent_desk_browser: mcpServerSpec(playwrightMcpCli(), endpoint) }
     }
     this.claude.extraMcp = browserMcp
     this.codex.extraMcp = browserMcp
@@ -540,14 +542,6 @@ export class CoreServer {
         } catch (e) {
           this.send(ws, { t: 'error', message: (e as Error).message })
         }
-        return
-      }
-      case 'browser.setVisible': {
-        const cfg = cfgLoad()
-        cfg.browserWindowed = msg.visible
-        saveConfig(cfg)
-        await this.browser.stop()
-        await this.browser.ensure().catch((e) => this.send(ws, { t: 'error', message: (e as Error).message }))
         return
       }
       case 'automations.list':
