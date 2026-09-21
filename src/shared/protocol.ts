@@ -46,6 +46,8 @@ export interface Session {
   imported?: boolean
   /** Sessions created together in parallel mode share this id. */
   pairId?: string
+  /** Give the agent the shared browser (Playwright MCP over the app's Chrome). */
+  browser?: boolean
 }
 
 export interface Attachment {
@@ -333,6 +335,44 @@ export interface UsageStats {
   perSession: { id: string; title: string; provider: Provider; turns: number; costUsd: number; tokens: number; lastAt: number }[]
 }
 
+export interface BrowserStatus {
+  running: boolean
+  available: boolean
+  endpoint?: string
+  error?: string
+  tabs: { id: string; url: string; title: string }[]
+  active?: string
+}
+
+export interface BrowserInput {
+  kind: 'click' | 'move' | 'wheel' | 'text' | 'key' | 'navigate' | 'back' | 'forward' | 'reload'
+  x?: number
+  y?: number
+  button?: 'left' | 'right' | 'middle'
+  clickCount?: number
+  deltaX?: number
+  deltaY?: number
+  text?: string
+  key?: string
+  code?: string
+  keyCode?: number
+  modifiers?: number
+  url?: string
+}
+
+export interface ExternalAutomationInfo {
+  source: 'codex'
+  id: string
+  name: string
+  prompt: string
+  cron: string
+  cronNote?: string
+  active: boolean
+  cwd?: string
+  sessionId?: string
+  alreadyImported: boolean
+}
+
 export interface CreateSessionInput {
   provider: Provider
   projectPath: string
@@ -372,7 +412,16 @@ export type ClientMessage =
   | { t: 'automations.save'; automation: Partial<Automation> & { name: string; cron: string; provider: Provider; cwd: string; prompt: string } }
   | { t: 'automations.delete'; id: string }
   | { t: 'automations.run'; id: string }
-  | { t: 'session.settings'; id: string; model?: string | null; effort?: string | null; permissionMode?: string | null }
+  | { t: 'automations.scanExternal' }
+  | { t: 'automations.import'; ids: string[] }
+  | { t: 'browser.subscribe'; on: boolean }
+  | { t: 'browser.start' }
+  | { t: 'browser.stop' }
+  | { t: 'browser.select'; pageId: string }
+  | { t: 'browser.newTab'; url?: string }
+  | { t: 'browser.closeTab'; pageId: string }
+  | { t: 'browser.input'; ev: BrowserInput }
+  | { t: 'session.settings'; id: string; model?: string | null; effort?: string | null; permissionMode?: string | null; browser?: boolean | null }
   | { t: 'session.fork'; req: string; input: ForkSessionInput }
   | { t: 'session.rewind'; sessionId: string; blockId: string; restoreFiles: boolean }
   | { t: 'session.archive'; id: string; archived: boolean }
@@ -437,6 +486,9 @@ export type ServerMessage =
   | { t: 'prompts'; prompts: SavedPrompt[] }
   | { t: 'mcp'; servers: McpServerEntry[]; errors: string[] }
   | { t: 'automations'; automations: Automation[] }
+  | { t: 'automations.external'; items: ExternalAutomationInfo[] }
+  | { t: 'browser.status'; status: BrowserStatus }
+  | { t: 'browser.frame'; pageId: string; data: string; meta: Record<string, number> }
   | { t: 'notify'; sessionId: string; title: string; body: string; kind: 'done' | 'approval' | 'error' }
   | { t: 'error'; message: string }
 

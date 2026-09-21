@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Pencil, Play, Plus, Trash2 } from 'lucide-react'
+import { Download, Pencil, Play, Plus, Trash2 } from 'lucide-react'
 import type { Automation, Provider } from '@shared/protocol'
 import { useStore } from '../lib/store'
 import { ProviderLogo } from './icons'
@@ -14,8 +14,10 @@ const PRESETS: { label: string; cron: string }[] = [
 const fmt = (ts?: number) => (ts ? new Date(ts).toLocaleString('de-CH', { dateStyle: 'short', timeStyle: 'short' }) : '–')
 
 export function AutomationsDialog() {
-  const { client, setDialog, automations, sessions, projects, select, isDesktop } = useStore()
+  const { client, setDialog, automations, sessions, projects, select, isDesktop, externalAutomations } = useStore()
   const [edit, setEdit] = useState<Partial<Automation> | null>(null)
+  const [showImport, setShowImport] = useState(false)
+  const [picked, setPicked] = useState<Set<string>>(new Set())
   useEffect(() => {
     client?.send({ t: 'automations.list' })
     client?.send({ t: 'projects.list' })
@@ -30,11 +32,44 @@ export function AutomationsDialog() {
       <div className="modal wide" onClick={(e) => e.stopPropagation()}>
         <div className="row">
           <h2 className="grow">Automationen</h2>
+          <button className="small with-icon" onClick={() => (setShowImport(!showImport), client?.send({ t: 'automations.scanExternal' }))}>
+            <Download size={13} /> Aus Codex
+          </button>
           <button className="small with-icon" onClick={() => setEdit({ name: '', cron: '0 9 * * 1-5', provider: 'claude', cwd: projects.recent[0] ?? '', prompt: '', mode: 'new', enabled: true })}>
             <Plus size={13} /> Neu
           </button>
         </div>
         <p className="dim small">Läuft nach Zeitplan, solange Agent Desk offen ist. Jeder Lauf startet eine neue Session oder hängt an eine bestehende an.</p>
+        {showImport && (
+          <div className="prompt-edit">
+            <strong>Codex-Automationen (~/.codex/automations)</strong>
+            {!externalAutomations && <span className="dim small">Lese…</span>}
+            {externalAutomations?.length === 0 && <span className="dim small">Keine gefunden.</span>}
+            {externalAutomations?.map((a) => (
+              <label key={a.id} className={`import-row ${a.alreadyImported ? 'done' : ''}`}>
+                <input type="checkbox" disabled={a.alreadyImported} checked={picked.has(a.id)} onChange={(e) => setPicked((p) => { const n = new Set(p); e.target.checked ? n.add(a.id) : n.delete(a.id); return n })} />
+                <span className="import-title">
+                  <span className="t">
+                    {a.name} <code className="small">{a.cron}</code> {!a.active && <span className="dim small">(pausiert)</span>}
+                  </span>
+                  <span className="p">
+                    {a.cwd?.replace(/^\/Users\/[^/]+/, '~') ?? 'Ordner unbekannt'} · {a.sessionId ? 'hängt an importierte Session' : 'Ziel-Thread wird importiert'}
+                    {a.cronNote ? ` · ${a.cronNote}` : ''}
+                  </span>
+                </span>
+                <span className="dim small nowrap">{a.alreadyImported ? 'importiert' : ''}</span>
+              </label>
+            ))}
+            <div className="row">
+              <button className="primary small" disabled={picked.size === 0} onClick={() => (client?.send({ t: 'automations.import', ids: [...picked] }), setPicked(new Set()), setShowImport(false))}>
+                {picked.size} importieren
+              </button>
+              <button className="ghost small" onClick={() => setShowImport(false)}>
+                Schliessen
+              </button>
+            </div>
+          </div>
+        )}
         {edit && (
           <div className="prompt-edit">
             <div className="row wrap">

@@ -6,6 +6,7 @@ import { WebSocketServer, WebSocket } from 'ws'
 import QRCode from 'qrcode'
 import type {
   Automation,
+  ExternalAutomationInfo,
   McpServerEntry,
   SavedPrompt,
   UsageStats,
@@ -28,13 +29,15 @@ import { SessionStore } from './sessions'
 import { TerminalManager } from './terminal'
 import { collectDiff, createWorktree, git, isGitRepo, removeWorktree } from './git/worktree'
 import { execFile } from 'node:child_process'
-import type { AgentProvider, SessionSink } from './providers/types'
+import type { AgentProvider, McpSpec, SessionSink } from './providers/types'
 import { ResumeFailedError, newId } from './providers/types'
 import { ClaudeProvider } from './providers/claude'
 import { CodexProvider } from './providers/codex'
 import { loadClaudeSession, scanClaudeSessions } from './import/claude'
 import { TunnelManager } from './tunnel'
 import { Automations } from './automations'
+import { BrowserHost } from './browser'
+import { scanCodexAutomations } from './import/automations'
 import { loadConfig as cfgLoad, saveConfig, readJson, writeJson } from './config'
 import { dropSnapshots, restoreSnapshot, takeSnapshot } from './git/snapshot'
 import { githubAction, githubInfo } from './github'
@@ -74,6 +77,12 @@ function transcriptForHandoff(blocks: Block[]): string {
   return `Du übernimmst eine laufende Unterhaltung von einem anderen Coding-Agenten. Hier ist der bisherige Verlauf:\n\n${text}`
 }
 
+/** Playwright MCP CLI; lives outside the asar in packaged builds. */
+function playwrightMcpCli(): string {
+  const pkg = require.resolve('@playwright/mcp/package.json')
+  return join(pkg, '..', 'cli.js').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
+}
+
 const execFileP = (cmd: string, args: string[], opts: { cwd?: string; input?: string }): Promise<string> =>
   new Promise((resolve, reject) => {
     const child = execFile(cmd, args, { cwd: opts.cwd, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => (err ? reject(new Error(stderr || err.message)) : resolve(stdout)))
@@ -107,6 +116,8 @@ export class CoreServer {
   private version: string
   private tunnels: TunnelManager
   private automations: Automations
+  private browser = new BrowserHost()
+  private browserSubs = new Set<WebSocket>()
   private prompts: SavedPrompt[] = readJson<SavedPrompt[]>('prompts.json', [])
   /** Host hook (Electron main) for native notifications. */
   onNotify: (n: { sessionId: string; title: string; body: string; kind: 'done' | 'approval' | 'error' }) => void = () => {}
@@ -117,6 +128,18 @@ export class CoreServer {
   ) {
     this.version = version
     this.providers = { claude: this.claude, codex: this.codex }
+    this.browser.onStatus = (status) => this.broadcast({ t: 'browser.status', status })
+    this.browser.onFrame = (pageId, data, meta) => {
+      const msg = JSON.stringify({ t: 'browser.frame', pageId, data, meta })
+      for (const c of this.browserSubs) if (c.readyState === WebSocket.OPEN) c.send(msg)
+    }
+    const browserMcp = async (session: Session): Promise<Record<string, McpSpec>> => {
+      if (!session.browser) return {}
+      await this.browser.ensure()
+      return { agent_desk_browser: this.browser.mcpServer(playwrightMcpCli()) }
+    }
+    this.claude.extraMcp = browserMcp
+    this.codex.extraMcp = browserMcp
     this.automations = new Automations(
       (a) => this.runAutomation(a),
       (list) => this.broadcast({ t: 'automations', automations: list })
@@ -157,6 +180,7 @@ export class CoreServer {
   }
 
   async close(): Promise<void> {
+    await this.browser.stop()
     this.automations.stop()
     this.tunnels.stopAll()
     this.terms.killAll()
@@ -212,7 +236,10 @@ export class CoreServer {
   // -------------------------------------------------------------- websocket
   private onConnection(ws: WebSocket): void {
     this.clients.add(ws)
-    ws.on('close', () => this.clients.delete(ws))
+    ws.on('close', () => {
+      this.clients.delete(ws)
+      if (this.browserSubs.delete(ws)) this.browser.subscribe(false)
+    })
     ws.on('message', (raw) => {
       let msg: ClientMessage
       try {
@@ -259,6 +286,8 @@ export class CoreServer {
         if (msg.model !== undefined) patch.model = msg.model || undefined
         if (msg.effort !== undefined) patch.effort = msg.effort || undefined
         if (msg.permissionMode !== undefined) patch.permissionMode = msg.permissionMode || undefined
+        if (msg.browser !== undefined) patch.browser = msg.browser || undefined
+        if (msg.browser) void this.browser.ensure().catch((e) => this.send(ws, { t: 'error', message: (e as Error).message }))
         this.patchSession(msg.id, patch)
         // Settings apply on the next prompt: end an idle provider process so it restarts with them.
         const s = this.store.get(msg.id)
@@ -435,6 +464,68 @@ export class CoreServer {
         this.send(ws, { t: 'remote.info', info: await this.remoteInfo() })
         return
       }
+      case 'automations.scanExternal': {
+        const mine = this.automations.all()
+        const items: ExternalAutomationInfo[] = []
+        for (const a of scanCodexAutomations()) {
+          let cwd: string | undefined
+          let sessionId: string | undefined
+          if (a.threadId) {
+            sessionId = this.store.list().find((s) => s.providerSessionId === a.threadId)?.id
+            cwd = sessionId ? this.store.get(sessionId)?.cwd : undefined
+            if (!cwd) cwd = await this.codex.readThread(a.threadId).then((t) => t.cwd).catch(() => undefined)
+          }
+          items.push({ ...a, cwd, sessionId, alreadyImported: mine.some((m) => m.name === a.name && m.prompt === a.prompt) })
+        }
+        this.send(ws, { t: 'automations.external', items })
+        return
+      }
+      case 'automations.import': {
+        for (const a of scanCodexAutomations()) {
+          if (!msg.ids.includes(a.id)) continue
+          let sessionId = a.threadId ? this.store.list().find((s) => s.providerSessionId === a.threadId)?.id : undefined
+          let cwd = sessionId ? this.store.get(sessionId)!.cwd : undefined
+          if (!cwd && a.threadId) cwd = await this.codex.readThread(a.threadId).then((t) => t.cwd).catch(() => undefined)
+          if (!sessionId && a.threadId) {
+            // Bring the target thread in so the automation continues that conversation.
+            try {
+              await this.importSession('codex', a.threadId)
+              sessionId = this.store.list().find((s) => s.providerSessionId === a.threadId)?.id
+            } catch {
+              /* start fresh sessions instead */
+            }
+          }
+          this.automations.save({ name: a.name, cron: a.cron, provider: 'codex', cwd: cwd ?? homedir(), prompt: a.prompt, enabled: a.active, mode: sessionId ? 'session' : 'new', sessionId })
+        }
+        this.send(ws, { t: 'automations', automations: this.automations.all() })
+        return
+      }
+      case 'browser.subscribe':
+        if (msg.on && !this.browserSubs.has(ws)) {
+          this.browserSubs.add(ws)
+          this.browser.subscribe(true)
+        } else if (!msg.on && this.browserSubs.delete(ws)) this.browser.subscribe(false)
+        this.send(ws, { t: 'browser.status', status: this.browser.status() })
+        return
+      case 'browser.start':
+        await this.browser.ensure().catch((e) => this.send(ws, { t: 'error', message: (e as Error).message }))
+        this.send(ws, { t: 'browser.status', status: this.browser.status() })
+        return
+      case 'browser.stop':
+        await this.browser.stop()
+        return
+      case 'browser.select':
+        await this.browser.select(msg.pageId)
+        return
+      case 'browser.newTab':
+        await this.browser.newTab(msg.url).catch((e) => this.send(ws, { t: 'error', message: (e as Error).message }))
+        return
+      case 'browser.closeTab':
+        await this.browser.closeTab(msg.pageId)
+        return
+      case 'browser.input':
+        await this.browser.input(msg.ev)
+        return
       case 'automations.list':
         this.send(ws, { t: 'automations', automations: this.automations.all() })
         return

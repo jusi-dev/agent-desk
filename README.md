@@ -172,6 +172,19 @@ Importierte Sessions behalten ihre Provider-ID und werden beim nächsten Prompt 
 - **Automationen**: Prompts nach Cron-Zeitplan, solange die App läuft. Jeder Lauf startet eine neue
   Session oder hängt an eine bestehende an; die letzten Läufe sind verlinkt. Claude-Cron und
   Codex-Automationen sind über die SDKs nicht steuerbar, daher diese anbieterunabhängige Variante.
+  „Aus Codex“ importiert `~/.codex/automations` (RRULE wird nach Cron übersetzt, der Ziel-Thread wird
+  als Session importiert, sodass der Lauf die bestehende Unterhaltung fortsetzt).
+
+## Browser für die Agenten
+
+Unter dem Eingabefeld „Browser“ einschalten: Agent Desk startet ein eigenes, sichtbares Chrome
+(Google Chrome, Chromium, Brave oder Edge; Profil unter `~/.agent-desk/browser-profile`, Logins
+bleiben über Sessions und Agenten hinweg erhalten) und gibt es dem Agenten als MCP-Server
+`agent_desk_browser` (Playwright MCP über den CDP-Endpunkt). Claude bekommt den Server pro Session,
+Codex global in `~/.codex/config.toml`. Der Tab „Browser“ zeigt den Live-Screencast desselben
+Chrome; Klicks, Tastatur, Scrollen, URL-Leiste und Tabs funktionieren dort, auch vom Handy aus.
+`AGENT_DESK_BROWSER_BIN` erzwingt einen Browser-Pfad, `browserHeadless: true` in der config.json
+startet unsichtbar.
 
 ## Diff-Review
 

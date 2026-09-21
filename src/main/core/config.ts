@@ -13,6 +13,9 @@ export interface AppConfig {
   /** Cloudflare named tunnel (Zero Trust dashboard token) and its public hostname. */
   cloudflareTunnelToken?: string
   cloudflareHostname?: string
+  /** Remote-debugging port of the shared agent browser and whether it runs headless. */
+  browserPort?: number
+  browserHeadless?: boolean
 }
 
 export function dataDir(): string {

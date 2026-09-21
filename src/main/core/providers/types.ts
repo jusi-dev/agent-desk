@@ -14,7 +14,15 @@ export interface SessionSink {
   askQuestion(req: { requestId: string; questions: Extract<Block, { kind: 'question' }>['questions'] }): Promise<Record<string, string> | null>
 }
 
+export interface McpSpec {
+  command: string
+  args: string[]
+  env: Record<string, string>
+}
+
 export interface AgentProvider {
+  /** Per-session extra MCP servers (e.g. the shared browser); called when a process starts. */
+  extraMcp?: (session: Session) => Promise<Record<string, McpSpec>>
   readonly id: Provider
   status(): Promise<ProviderStatus>
   /** Send a user prompt and stream events until the turn finishes. */

@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Attachment, Block, ImportCandidate, ModelOption, ProviderStatus, ProviderUsage, Session, SlashCommandInfo, TaskInfo, McpServerEntry } from '@shared/protocol'
-import { type AgentProvider, type SessionSink, newId } from './types'
+import { type AgentProvider, type McpSpec, type SessionSink, newId } from './types'
 import { findBin } from '../env'
 
 // Minimal hand-written subset of the Codex app-server v2 protocol
@@ -469,6 +469,7 @@ export class CodexProvider implements AgentProvider {
 
   private async ensureThread(session: Session, sink: SessionSink): Promise<ThreadState> {
     await this.ensureServer()
+    await this.syncExtraMcp(session)
     const existingId = this.bySession.get(session.id)
     if (existingId && this.threads.has(existingId)) {
       const st = this.threads.get(existingId)!
@@ -556,6 +557,17 @@ export class CodexProvider implements AgentProvider {
   }
 
   private modelCache: ModelOption[] | null = null
+  extraMcp?: (session: Session) => Promise<Record<string, McpSpec>>
+
+  /** Codex has no per-thread MCP servers: register the browser globally in config.toml and reload. */
+  private async syncExtraMcp(session: Session): Promise<void> {
+    if (!this.extraMcp) return
+    const extra = await this.extraMcp(session)
+    for (const [name, spec] of Object.entries(extra)) {
+      await this.request('config/value/write', { keyPath: `mcp_servers.${name}`, value: { command: spec.command, args: spec.args, env: spec.env, enabled: true }, mergeStrategy: 'replace' }).catch((e) => console.warn('[codex] mcp write failed', (e as Error).message))
+    }
+    if (Object.keys(extra).length) await this.request('config/mcpServer/reload', {}).catch(() => {})
+  }
   private lastUsage: ProviderUsage | null = null
   onUsage: (u: ProviderUsage) => void = () => {}
 

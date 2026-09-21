@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { Attachment, Block, ModelOption, ProviderStatus, ProviderUsage, Session, SlashCommandInfo, TaskInfo, UsageWindow, McpServerEntry } from '@shared/protocol'
-import { type AgentProvider, type SessionSink, ResumeFailedError, newId } from './types'
+import { type AgentProvider, type McpSpec, type SessionSink, ResumeFailedError, newId } from './types'
 import { findBin } from '../env'
 
 const exec = promisify(execFile)
@@ -138,6 +138,7 @@ const RESUME_FAILURE = /does not exist|No conversation found|session_crash|faile
 export class ClaudeProvider implements AgentProvider {
   readonly id = 'claude' as const
   private live = new Map<string, Live>()
+  extraMcp?: (session: Session) => Promise<Record<string, McpSpec>>
   private usageWindows = new Map<string, UsageWindow>()
   private usageUpdatedAt = 0
   private usageCache: { at: number; usage: ProviderUsage } | null = null
@@ -217,7 +218,8 @@ export class ClaudeProvider implements AgentProvider {
   }
 
   // ------------------------------------------------------------- lifecycle
-  private start(session: Session, sink: SessionSink): Live {
+  private async start(session: Session, sink: SessionSink): Promise<Live> {
+    const extra = this.extraMcp ? await this.extraMcp(session) : {}
     const abort = new AbortController()
     const inbox = new Inbox()
     const live: Live = {
@@ -249,6 +251,7 @@ export class ClaudeProvider implements AgentProvider {
       settingSources: ['user', 'project', 'local'],
       systemPrompt: { type: 'preset', preset: 'claude_code' },
       env: { ...process.env, CLAUDE_CODE_ENABLE_ASK_USER_QUESTION_TOOL: '1' },
+      mcpServers: Object.keys(extra).length ? Object.fromEntries(Object.entries(extra).map(([k, v]) => [k, { type: 'stdio' as const, command: v.command, args: v.args, env: v.env }])) : undefined,
       canUseTool: async (toolName, input, { signal }) => {
         if (signal.aborted) return { behavior: 'deny', message: 'interrupted' }
         if (toolName === 'AskUserQuestion') {
@@ -517,7 +520,7 @@ export class ClaudeProvider implements AgentProvider {
   // ---------------------------------------------------------------- public
   async prompt(session: Session, text: string, sink: SessionSink, attachments: Attachment[] = []): Promise<void> {
     let live = this.live.get(session.id)
-    if (!live) live = this.start(session, sink)
+    if (!live) live = await this.start(session, sink)
     else live.sink = sink
     live.turnActive = true
     const done = new Promise<void>((resolve) => {
@@ -550,7 +553,7 @@ export class ClaudeProvider implements AgentProvider {
   /** Slash commands and skills as Claude Code reports them for this project. */
   async commands(session: Session, sink: SessionSink): Promise<SlashCommandInfo[]> {
     let live = this.live.get(session.id)
-    if (!live) live = this.start(session, sink)
+    if (!live) live = await this.start(session, sink)
     const list = await live.q.supportedCommands()
     return list.map((c) => ({ name: c.name, description: c.description, hint: c.argumentHint || undefined }))
   }

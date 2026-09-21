@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BookMarked, ChevronDown, Shield, Sparkles } from 'lucide-react'
+import { BookMarked, ChevronDown, Globe, Shield, Sparkles } from 'lucide-react'
 import { PERMISSION_MODES, type Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
 
@@ -112,6 +112,13 @@ export function ComposerBar({ session }: { session: Session }) {
           </div>
         </Popover>
       </div>
+      <button
+        className={`cb-btn ${session.browser ? 'on' : ''}`}
+        title={session.browser ? 'Browser für den Agenten aktiv (klicken zum Abschalten)' : 'Dem Agenten den gemeinsamen Browser geben (Playwright MCP)'}
+        onClick={() => client?.send({ t: 'session.settings', id: session.id, browser: !session.browser })}
+      >
+        <Globe size={13} /> Browser
+      </button>
       <button className="cb-btn" title="Prompt-Bibliothek" onClick={() => useStore.getState().setDialog('prompts')}>
         <BookMarked size={13} />
       </button>

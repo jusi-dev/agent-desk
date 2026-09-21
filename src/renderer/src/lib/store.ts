@@ -1,8 +1,8 @@
 import { create } from 'zustand'
-import type { Block, DiffFile, GitHubInfo, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, SearchHit, ServerMessage, Session, SlashCommandInfo, Automation, McpServerEntry, SavedPrompt, UsageStats } from '@shared/protocol'
+import type { Block, DiffFile, GitHubInfo, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, SearchHit, ServerMessage, Session, SlashCommandInfo, Automation, McpServerEntry, SavedPrompt, UsageStats, BrowserStatus, ExternalAutomationInfo } from '@shared/protocol'
 import type { Client } from './ws'
 
-export type Tab = 'chat' | 'diff' | 'terminal' | 'tasks' | 'github'
+export type Tab = 'chat' | 'diff' | 'terminal' | 'tasks' | 'github' | 'browser'
 
 interface State {
   client: Client | null
@@ -23,6 +23,9 @@ interface State {
   prompts: SavedPrompt[]
   mcp: { servers: McpServerEntry[]; errors: string[] } | null
   automations: Automation[]
+  externalAutomations: ExternalAutomationInfo[] | null
+  browser: BrowserStatus | null
+  browserFrame: { pageId: string; data: string; meta: Record<string, number> } | null
   importCandidates: ImportCandidate[] | null
   importErrors: string[]
   importResult: { imported: number; errors: string[] } | null
@@ -88,6 +91,9 @@ export const useStore = create<State>((set, get) => ({
   prompts: [],
   mcp: null,
   automations: [],
+  externalAutomations: null,
+  browser: null,
+  browserFrame: null,
   importCandidates: null,
   importErrors: [],
   importResult: null,
@@ -154,6 +160,15 @@ export const useStore = create<State>((set, get) => ({
         break
       case 'automations':
         set({ automations: msg.automations })
+        break
+      case 'automations.external':
+        set({ externalAutomations: msg.items })
+        break
+      case 'browser.status':
+        set({ browser: msg.status })
+        break
+      case 'browser.frame':
+        set({ browserFrame: { pageId: msg.pageId, data: msg.data, meta: msg.meta } })
         break
       case 'usage': {
         const usage = { ...s.usage }

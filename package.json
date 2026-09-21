@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.274",
+    "@playwright/mcp": "^0.0.82",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "cron-parser": "^5.10.1",
@@ -30,6 +31,7 @@
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "simple-icons": "^16.31.0",
+    "smol-toml": "^1.8.0",
     "ws": "^8.21.3",
     "zustand": "^5.0.15"
   },
@@ -57,8 +59,17 @@
       "package.json"
     ],
     "asarUnpack": [
+      "**/node_modules/@anthropic-ai/claude-agent-sdk*/**",
+      "**/node_modules/@modelcontextprotocol/**",
+      "**/node_modules/@playwright/**",
+      "**/node_modules/commander/**",
+      "**/node_modules/debug/**",
+      "**/node_modules/dotenv/**",
+      "**/node_modules/mime/**",
+      "**/node_modules/ms/**",
       "**/node_modules/node-pty/**",
-      "**/node_modules/@anthropic-ai/claude-agent-sdk*/**"
+      "**/node_modules/playwright*/**",
+      "**/node_modules/zod/**"
     ],
     "mac": {
       "category": "public.app-category.developer-tools",
