@@ -574,3 +574,4 @@ body.dragging [data-drop] { pointer-events: auto; }
 .browser-frame { max-width: 100%; max-height: 100%; display: block; cursor: default; user-select: none; }
 .cb-btn.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 @media (max-width: 800px) { .browser-bar .tabs-select { width: 90px; } }
+.icon.on { color: var(--accent); }

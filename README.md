@@ -177,14 +177,17 @@ Importierte Sessions behalten ihre Provider-ID und werden beim nächsten Prompt 
 
 ## Browser für die Agenten
 
-Unter dem Eingabefeld „Browser“ einschalten: Agent Desk startet ein eigenes, sichtbares Chrome
+Unter dem Eingabefeld „Browser“ einschalten: Agent Desk startet ein eigenes, unsichtbares Chrome
 (Google Chrome, Chromium, Brave oder Edge; Profil unter `~/.agent-desk/browser-profile`, Logins
 bleiben über Sessions und Agenten hinweg erhalten) und gibt es dem Agenten als MCP-Server
 `agent_desk_browser` (Playwright MCP über den CDP-Endpunkt). Claude bekommt den Server pro Session,
 Codex global in `~/.codex/config.toml`. Der Tab „Browser“ zeigt den Live-Screencast desselben
 Chrome; Klicks, Tastatur, Scrollen, URL-Leiste und Tabs funktionieren dort, auch vom Handy aus.
-`AGENT_DESK_BROWSER_BIN` erzwingt einen Browser-Pfad, `browserHeadless: true` in der config.json
-startet unsichtbar.
+`AGENT_DESK_BROWSER_BIN` erzwingt einen Browser-Pfad; das Fenster-Symbol in der Browser-Leiste
+schaltet auf ein zusätzliches sichtbares Chrome-Fenster um (`browserWindowed` in der config.json).
+
+Links im Chat: Klick öffnet die Seite im Browser-Tab von Agent Desk, Cmd-Klick, Ctrl-Klick oder
+Mittelklick im normalen Browser des Systems. Das App-Fenster selbst navigiert nie weg.
 
 ## Diff-Review
 

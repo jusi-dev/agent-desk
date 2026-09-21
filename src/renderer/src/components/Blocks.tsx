@@ -5,6 +5,18 @@ import remarkGfm from 'remark-gfm'
 import type { Block } from '@shared/protocol'
 import { useStore } from '../lib/store'
 
+/** Normal click → agent browser tab; Cmd/Ctrl/middle click → system browser. */
+export function onLinkClick(e: React.MouseEvent): void {
+  const a = (e.target as HTMLElement).closest('a')
+  if (!a?.href || !/^https?:/i.test(a.href)) return
+  e.preventDefault()
+  e.stopPropagation()
+  const external = e.metaKey || e.ctrlKey || e.button === 1
+  const st = useStore.getState()
+  if (st.isDesktop || !external) st.client?.send({ t: 'link.open', url: a.href, external })
+  else window.open(a.href, '_blank', 'noopener')
+}
+
 export const BlockView = memo(function BlockView({ block, sessionId }: { block: Block; sessionId: string }) {
   switch (block.kind) {
     case 'user':
@@ -12,7 +24,7 @@ export const BlockView = memo(function BlockView({ block, sessionId }: { block: 
     case 'assistant':
       return (
         <div className="msg assistant">
-          <div className="md">
+          <div className="md" onClickCapture={onLinkClick} onAuxClickCapture={onLinkClick}>
             <Markdown remarkPlugins={[remarkGfm]}>{block.text}</Markdown>
             {block.streaming && <span className="cursor" />}
           </div>

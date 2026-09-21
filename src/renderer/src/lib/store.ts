@@ -167,6 +167,9 @@ export const useStore = create<State>((set, get) => ({
       case 'browser.status':
         set({ browser: msg.status })
         break
+      case 'browser.opened':
+        set({ tab: 'browser' })
+        break
       case 'browser.frame':
         set({ browserFrame: { pageId: msg.pageId, data: msg.data, meta: msg.meta } })
         break

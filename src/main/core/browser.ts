@@ -63,6 +63,7 @@ export class BrowserHost {
   status(): BrowserStatus {
     return {
       running: !!this.proc,
+      windowed: !!loadConfig().browserWindowed,
       available: !!this.executable(),
       endpoint: this.proc ? this.endpoint : undefined,
       error: this.lastError,
@@ -105,7 +106,8 @@ export class BrowserHost {
         '--no-default-browser-check',
         '--disable-features=TranslateUI',
         '--window-size=1280,900',
-        ...(cfg.browserHeadless ? ['--headless=new'] : []),
+        // Inside the app by default: the Browser tab shows the screencast, no extra window.
+        ...(cfg.browserWindowed ? [] : ['--headless=new', '--hide-scrollbars']),
         'about:blank'
       ]
       const proc = spawn(bin, args, { stdio: 'ignore', detached: false })
@@ -234,7 +236,7 @@ export class BrowserHost {
     this.cast = cast
     ws.on('open', () => {
       this.send(ws, cast.nextId++, 'Page.enable')
-      this.send(ws, cast.nextId++, 'Page.startScreencast', { format: 'jpeg', quality: 55, maxWidth: 1280, maxHeight: 960, everyNthFrame: 1 })
+      this.send(ws, cast.nextId++, 'Page.startScreencast', { format: 'jpeg', quality: 70, maxWidth: 1600, maxHeight: 1200, everyNthFrame: 1 })
     })
     ws.on('message', (raw) => {
       const m = JSON.parse(String(raw)) as { method?: string; params?: { data: string; metadata: Record<string, number>; sessionId: number } }

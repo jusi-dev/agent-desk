@@ -121,6 +121,8 @@ export class CoreServer {
   private prompts: SavedPrompt[] = readJson<SavedPrompt[]>('prompts.json', [])
   /** Host hook (Electron main) for native notifications. */
   onNotify: (n: { sessionId: string; title: string; body: string; kind: 'done' | 'approval' | 'error' }) => void = () => {}
+  /** Host hook: open a URL in the user's default browser (desktop only). */
+  onOpenExternal: (url: string) => void = () => {}
 
   constructor(
     private staticDir: string | null,
@@ -526,6 +528,28 @@ export class CoreServer {
       case 'browser.input':
         await this.browser.input(msg.ev)
         return
+      case 'link.open': {
+        if (!/^https?:\/\//i.test(msg.url)) return
+        if (msg.external) {
+          this.onOpenExternal(msg.url)
+          return
+        }
+        try {
+          await this.browser.newTab(msg.url)
+          this.send(ws, { t: 'browser.opened', url: msg.url })
+        } catch (e) {
+          this.send(ws, { t: 'error', message: (e as Error).message })
+        }
+        return
+      }
+      case 'browser.setVisible': {
+        const cfg = cfgLoad()
+        cfg.browserWindowed = msg.visible
+        saveConfig(cfg)
+        await this.browser.stop()
+        await this.browser.ensure().catch((e) => this.send(ws, { t: 'error', message: (e as Error).message }))
+        return
+      }
       case 'automations.list':
         this.send(ws, { t: 'automations', automations: this.automations.all() })
         return

@@ -15,7 +15,8 @@ export interface AppConfig {
   cloudflareHostname?: string
   /** Remote-debugging port of the shared agent browser and whether it runs headless. */
   browserPort?: number
-  browserHeadless?: boolean
+  /** Show the agent browser as a real Chrome window (default: only inside the app). */
+  browserWindowed?: boolean
 }
 
 export function dataDir(): string {

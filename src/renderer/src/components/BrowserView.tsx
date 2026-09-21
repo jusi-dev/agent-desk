@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Plus, RotateCw, X } from 'lucide-react'
+import { AppWindow, ArrowLeft, ArrowRight, Plus, RotateCw, X } from 'lucide-react'
 import type { BrowserInput } from '@shared/protocol'
 import { useStore } from '../lib/store'
 
@@ -93,6 +93,13 @@ export function BrowserView({ visible }: { visible: boolean }) {
         <button className="icon tiny" disabled={!browser?.active} onClick={() => browser?.active && client?.send({ t: 'browser.closeTab', pageId: browser.active })} title="Tab schliessen">
           <X size={14} />
         </button>
+        <button
+          className={`icon tiny ${browser?.windowed ? 'on' : ''}`}
+          title={browser?.windowed ? 'Läuft als eigenes Chrome-Fenster; klicken für nur in Agent Desk' : 'Nur in Agent Desk; klicken für zusätzliches Chrome-Fenster'}
+          onClick={() => client?.send({ t: 'browser.setVisible', visible: !browser?.windowed })}
+        >
+          <AppWindow size={14} />
+        </button>
       </div>
       <div className="browser-stage" onClick={() => wrap.current?.focus()}>
         {!browser?.running && (
@@ -101,7 +108,7 @@ export function BrowserView({ visible }: { visible: boolean }) {
             <button className="primary" disabled={browser ? !browser.available : false} onClick={() => client?.send({ t: 'browser.start' })}>
               Browser starten
             </button>
-            <span className="dim small">Unter dem Eingabefeld „Browser“ einschalten, damit der Agent ihn benutzen darf.</span>
+            <span className="dim small">Läuft unsichtbar und wird hier angezeigt. Unter dem Eingabefeld „Browser“ einschalten, damit der Agent ihn benutzen darf.</span>
           </div>
         )}
         {browser?.running && !browserFrame && <div className="dim pad center">Warte auf Bild… {browser.tabs.length === 0 && 'Kein Tab offen.'}</div>}

@@ -28,6 +28,13 @@ function createWindow(): void {
       sandbox: false
     }
   })
+  // Links must never replace the app UI: hand them to the core (agent browser or system browser).
+  win.webContents.on('will-navigate', (e, url) => {
+    const own = new URL(url)
+    if (own.hostname === '127.0.0.1' || own.hostname === 'localhost') return
+    e.preventDefault()
+    void shell.openExternal(url)
+  })
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url)
     return { action: 'deny' }
@@ -53,6 +60,7 @@ app.whenReady().then(async () => {
 
   const rendererDir = join(import.meta.dirname, '../renderer')
   core = new CoreServer(existsSync(join(rendererDir, 'index.html')) ? rendererDir : null, app.getVersion())
+  core.onOpenExternal = (url) => void shell.openExternal(url)
   core.onNotify = ({ title, body, sessionId }) => {
     if (win?.isFocused()) return
     if (!Notification.isSupported()) return
