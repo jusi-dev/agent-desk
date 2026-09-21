@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Block, DiffFile, GitHubInfo, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, SearchHit, ServerMessage, Session, SlashCommandInfo } from '@shared/protocol'
+import type { Block, DiffFile, GitHubInfo, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, SearchHit, ServerMessage, Session, SlashCommandInfo, Automation, McpServerEntry, SavedPrompt, UsageStats } from '@shared/protocol'
 import type { Client } from './ws'
 
 export type Tab = 'chat' | 'diff' | 'terminal' | 'tasks' | 'github'
@@ -19,6 +19,10 @@ interface State {
   groups: Group[]
   models: Record<Provider, ModelOption[]> | null
   usage: Partial<Record<Provider, ProviderUsage>>
+  stats: UsageStats | null
+  prompts: SavedPrompt[]
+  mcp: { servers: McpServerEntry[]; errors: string[] } | null
+  automations: Automation[]
   importCandidates: ImportCandidate[] | null
   importErrors: string[]
   importResult: { imported: number; errors: string[] } | null
@@ -31,7 +35,7 @@ interface State {
   providers: ProviderStatus[]
   projects: { recent: string[]; home: string }
   fsList: { path: string; dirs: string[]; isGitRepo: boolean; error?: string } | null
-  dialog: 'none' | 'new' | 'remote' | 'import' | 'usage' | 'search'
+  dialog: 'none' | 'new' | 'remote' | 'import' | 'usage' | 'search' | 'stats' | 'prompts' | 'mcp' | 'automations' | 'compare'
   lastError: string | null
   drafts: Record<string, string>
   setDraft(sessionId: string, text: string): void
@@ -80,6 +84,10 @@ export const useStore = create<State>((set, get) => ({
   groups: [],
   models: null,
   usage: {},
+  stats: null,
+  prompts: [],
+  mcp: null,
+  automations: [],
   importCandidates: null,
   importErrors: [],
   importResult: null,
@@ -134,6 +142,18 @@ export const useStore = create<State>((set, get) => ({
         break
       case 'models':
         set({ models: msg.models })
+        break
+      case 'stats':
+        set({ stats: msg.stats })
+        break
+      case 'prompts':
+        set({ prompts: msg.prompts })
+        break
+      case 'mcp':
+        set({ mcp: { servers: msg.servers, errors: msg.errors } })
+        break
+      case 'automations':
+        set({ automations: msg.automations })
         break
       case 'usage': {
         const usage = { ...s.usage }

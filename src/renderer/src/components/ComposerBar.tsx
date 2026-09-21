@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Shield, Sparkles } from 'lucide-react'
+import { BookMarked, ChevronDown, Shield, Sparkles } from 'lucide-react'
 import { PERMISSION_MODES, type Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
 
@@ -112,6 +112,9 @@ export function ComposerBar({ session }: { session: Session }) {
           </div>
         </Popover>
       </div>
+      <button className="cb-btn" title="Prompt-Bibliothek" onClick={() => useStore.getState().setDialog('prompts')}>
+        <BookMarked size={13} />
+      </button>
       <span className="grow" />
       {pct !== null && ctx && (
         <span className={`ctx ${pct >= 90 ? 'rejected' : pct >= 70 ? 'warning' : ''}`} title={`${ctx.used.toLocaleString('de-CH')} von ${ctx.window.toLocaleString('de-CH')} Tokens im Kontext`}>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Archive, ArchiveRestore, FolderOpen, GitBranch, GitFork, Menu, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Columns2, FolderOpen, GitBranch, GitFork, Menu, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import type { Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
 import { ChatView } from './ChatView'
@@ -91,6 +91,11 @@ export function SessionView({ session }: { session: Session }) {
             ))}
           </nav>
           {session.forkOf && <span className="dim small">Fork</span>}
+          {session.pairId && (
+            <button className="ghost small with-icon" onClick={() => useStore.getState().setDialog('compare')} title="Parallel-Sessions vergleichen">
+              <Columns2 size={13} /> Vergleich
+            </button>
+          )}
         </div>
       </header>
       {cwdEdit !== null && (

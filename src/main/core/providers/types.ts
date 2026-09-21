@@ -1,4 +1,4 @@
-import type { ApprovalDecision, Attachment, Block, Provider, ProviderStatus, Session, SlashCommandInfo } from '@shared/protocol'
+import type { ApprovalDecision, Attachment, Block, Provider, ProviderStatus, Session, SlashCommandInfo, McpServerEntry } from '@shared/protocol'
 
 /** Callbacks a provider uses to push updates for one session. */
 export interface SessionSink {
@@ -28,6 +28,9 @@ export interface AgentProvider {
   rewind(session: Session, rewindTo: string | undefined, droppedUserTurns: number): Promise<boolean>
   /** Release any resources tied to a session (thread handles, abort controllers). */
   dispose(sessionId: string): void
+  /** MCP servers as the provider sees them; sessionId picks a live process for status. */
+  mcpServers(sessionId?: string): Promise<McpServerEntry[]>
+  mcpAction(name: string, action: 'reconnect' | 'enable' | 'disable' | 'reload', sessionId?: string): Promise<void>
   /** Stop a background task started by the agent. */
   stopTask(sessionId: string, taskId: string): Promise<void>
   shutdown(): Promise<void>

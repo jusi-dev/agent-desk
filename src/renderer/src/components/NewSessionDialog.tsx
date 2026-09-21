@@ -7,6 +7,8 @@ import { PermissionPicker } from './PermissionPicker'
 export function NewSessionDialog() {
   const { client, setDialog, isDesktop, projects, fsList, providers } = useStore()
   const [provider, setProvider] = useState<Provider>('claude')
+  const [parallel, setParallel] = useState(false)
+  const [parallelPrompt, setParallelPrompt] = useState('')
   const [path, setPath] = useState(projects.recent[0] ?? '')
   const [useWorktree, setUseWorktree] = useState(true)
   const [title, setTitle] = useState('')
@@ -32,6 +34,11 @@ export function NewSessionDialog() {
   const submit = () => {
     if (!path.trim() || !client) return
     setSubmitting(true)
+    if (parallel) {
+      client.send({ t: 'session.createParallel', req: Math.random().toString(36).slice(2), input: { projectPath: path.trim(), title: title.trim() || undefined, prompt: parallelPrompt.trim(), providers: ['claude', 'codex'], useWorktree: true } })
+      setTimeout(() => setSubmitting(false), 4000)
+      return
+    }
     client.send({
       t: 'session.create',
       req: Math.random().toString(36).slice(2),
@@ -52,10 +59,13 @@ export function NewSessionDialog() {
           <span>Agent</span>
           <div className="seg">
             {(['claude', 'codex'] as const).map((p) => (
-              <button key={p} className={provider === p ? 'active' : ''} onClick={() => setProvider(p)}>
+              <button key={p} className={provider === p && !parallel ? 'active' : ''} onClick={() => (setProvider(p), setParallel(false))}>
                 {p === 'claude' ? 'Claude Code' : 'Codex'}
               </button>
             ))}
+            <button className={parallel ? 'active' : ''} onClick={() => setParallel(true)} title="Beide Agenten mit demselben Prompt in eigenen Worktrees">
+              Parallel
+            </button>
           </div>
           {pStatus && <span className={`small ${pStatus.available && pStatus.loggedIn ? 'dim' : 'warn'}`}>{pStatus.detail}</span>}
         </label>
@@ -122,6 +132,12 @@ export function NewSessionDialog() {
           <span>Berechtigungen</span>
           <PermissionPicker provider={provider} value={permissionMode} onChange={setPermissionMode} />
         </label>
+        {parallel && (
+          <label className="field">
+            <span>Prompt für beide Agenten</span>
+            <textarea className="input" rows={4} value={parallelPrompt} onChange={(e) => setParallelPrompt(e.target.value)} placeholder="Dieselbe Aufgabe geht an Claude und Codex, je in einem eigenen Worktree. Danach „Vergleich“ im Session-Menü." />
+          </label>
+        )}
         <label className="field">
           <span>Titel (optional)</span>
           <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="z. B. Login-Bug fixen" />
@@ -130,7 +146,7 @@ export function NewSessionDialog() {
           <button className="ghost" onClick={() => setDialog('none')}>
             Abbrechen
           </button>
-          <button className="primary" onClick={submit} disabled={!path.trim() || submitting}>
+          <button className="primary" onClick={submit} disabled={!path.trim() || submitting || (parallel && !parallelPrompt.trim())}>
             {submitting ? 'Erstelle…' : 'Session starten'}
           </button>
         </div>

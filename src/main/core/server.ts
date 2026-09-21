@@ -5,6 +5,10 @@ import { homedir, networkInterfaces } from 'node:os'
 import { WebSocketServer, WebSocket } from 'ws'
 import QRCode from 'qrcode'
 import type {
+  Automation,
+  McpServerEntry,
+  SavedPrompt,
+  UsageStats,
   ApprovalDecision,
   Attachment,
   Block,
@@ -22,13 +26,16 @@ import type {
 import { loadConfig, rememberProject } from './config'
 import { SessionStore } from './sessions'
 import { TerminalManager } from './terminal'
-import { collectDiff, createWorktree, isGitRepo, removeWorktree } from './git/worktree'
+import { collectDiff, createWorktree, git, isGitRepo, removeWorktree } from './git/worktree'
+import { execFile } from 'node:child_process'
 import type { AgentProvider, SessionSink } from './providers/types'
 import { ResumeFailedError, newId } from './providers/types'
 import { ClaudeProvider } from './providers/claude'
 import { CodexProvider } from './providers/codex'
 import { loadClaudeSession, scanClaudeSessions } from './import/claude'
 import { TunnelManager } from './tunnel'
+import { Automations } from './automations'
+import { loadConfig as cfgLoad, saveConfig, readJson, writeJson } from './config'
 import { dropSnapshots, restoreSnapshot, takeSnapshot } from './git/snapshot'
 import { githubAction, githubInfo } from './github'
 import { mkdirSync, writeFileSync as writeFileSyncFs } from 'node:fs'
@@ -67,6 +74,12 @@ function transcriptForHandoff(blocks: Block[]): string {
   return `Du übernimmst eine laufende Unterhaltung von einem anderen Coding-Agenten. Hier ist der bisherige Verlauf:\n\n${text}`
 }
 
+const execFileP = (cmd: string, args: string[], opts: { cwd?: string; input?: string }): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const child = execFile(cmd, args, { cwd: opts.cwd, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => (err ? reject(new Error(stderr || err.message)) : resolve(stdout)))
+    if (opts.input !== undefined) child.stdin?.end(opts.input)
+  })
+
 interface PendingApproval {
   resolve: (d: ApprovalDecision) => void
   blockId: string
@@ -93,6 +106,8 @@ export class CoreServer {
   private queues = new Map<string, { blockId: string; text: string; attachments?: Attachment[] }[]>()
   private version: string
   private tunnels: TunnelManager
+  private automations: Automations
+  private prompts: SavedPrompt[] = readJson<SavedPrompt[]>('prompts.json', [])
   /** Host hook (Electron main) for native notifications. */
   onNotify: (n: { sessionId: string; title: string; body: string; kind: 'done' | 'approval' | 'error' }) => void = () => {}
 
@@ -102,6 +117,10 @@ export class CoreServer {
   ) {
     this.version = version
     this.providers = { claude: this.claude, codex: this.codex }
+    this.automations = new Automations(
+      (a) => this.runAutomation(a),
+      (list) => this.broadcast({ t: 'automations', automations: list })
+    )
     this.tunnels = new TunnelManager(loadConfig().port)
     this.tunnels.onChange = () => {
       void this.remoteInfo().then((info) => this.broadcast({ t: 'remote.info', info }))
@@ -138,6 +157,7 @@ export class CoreServer {
   }
 
   async close(): Promise<void> {
+    this.automations.stop()
     this.tunnels.stopAll()
     this.terms.killAll()
     this.store.flush()
@@ -322,6 +342,117 @@ export class CoreServer {
         if (s) this.patchSession(s.id, { title: msg.title })
         return
       }
+      case 'session.createParallel': {
+        try {
+          const pairId = newId()
+          const created: Session[] = []
+          for (const provider of msg.input.providers) {
+            const session = await this.createSession({
+              provider,
+              projectPath: msg.input.projectPath,
+              useWorktree: msg.input.useWorktree,
+              title: `${msg.input.title?.trim() || 'Parallel'} · ${provider === 'claude' ? 'Claude' : 'Codex'}`
+            })
+            this.patchSession(session.id, { pairId })
+            created.push(this.store.get(session.id)!)
+          }
+          this.send(ws, { t: 'session.created', req: msg.req, session: created[0] })
+          for (const s of created) void this.prompt(s.id, msg.input.prompt).catch((e) => console.error('parallel prompt failed', e))
+        } catch (e) {
+          this.send(ws, { t: 'session.created', req: msg.req, error: (e as Error).message })
+        }
+        return
+      }
+      case 'stats.get':
+        this.send(ws, { t: 'stats', stats: this.stats() })
+        return
+      case 'prompts.list':
+        this.send(ws, { t: 'prompts', prompts: this.prompts })
+        return
+      case 'prompts.save': {
+        const existing = msg.prompt.id ? this.prompts.find((p) => p.id === msg.prompt.id) : undefined
+        if (existing) Object.assign(existing, { title: msg.prompt.title, body: msg.prompt.body, updatedAt: Date.now() })
+        else this.prompts.push({ id: newId(), title: msg.prompt.title, body: msg.prompt.body, updatedAt: Date.now() })
+        writeJson('prompts.json', this.prompts)
+        this.broadcast({ t: 'prompts', prompts: this.prompts })
+        return
+      }
+      case 'prompts.delete':
+        this.prompts = this.prompts.filter((p) => p.id !== msg.id)
+        writeJson('prompts.json', this.prompts)
+        this.broadcast({ t: 'prompts', prompts: this.prompts })
+        return
+      case 'mcp.list': {
+        const errors: string[] = []
+        const servers: McpServerEntry[] = []
+        for (const p of Object.values(this.providers)) {
+          try {
+            servers.push(...(await p.mcpServers(msg.sessionId)))
+          } catch (e) {
+            errors.push(`${p.id}: ${(e as Error).message}`)
+          }
+        }
+        this.send(ws, { t: 'mcp', servers, errors })
+        return
+      }
+      case 'mcp.action': {
+        try {
+          await this.providers[msg.provider].mcpAction(msg.name, msg.action, msg.sessionId)
+        } catch (e) {
+          this.send(ws, { t: 'error', message: (e as Error).message })
+        }
+        await this.handle(ws, { t: 'mcp.list', sessionId: msg.sessionId })
+        return
+      }
+      case 'diff.revert': {
+        const s = this.store.get(msg.sessionId)
+        if (!s) return
+        try {
+          if (msg.hunk) {
+            const patch = `diff --git a/${msg.path} b/${msg.path}\n--- a/${msg.path}\n+++ b/${msg.path}\n${msg.hunk.endsWith('\n') ? msg.hunk : msg.hunk + '\n'}`
+            await execFileP('git', ['apply', '-R', '--recount', '--whitespace=nowarn', '-'], { cwd: s.cwd, input: patch })
+          } else {
+            const tracked = (await git(s.cwd, ['ls-files', '--error-unmatch', '--', msg.path]).catch(() => '')).trim()
+            if (tracked) await git(s.cwd, ['checkout', 'HEAD', '--', msg.path])
+            else await execFileP('rm', ['-f', '--', msg.path], { cwd: s.cwd })
+          }
+        } catch (e) {
+          this.send(ws, { t: 'error', message: `Verwerfen fehlgeschlagen: ${(e as Error).message}` })
+        }
+        await this.handle(ws, { t: 'diff.get', sessionId: s.id })
+        return
+      }
+      case 'diff.open': {
+        const s = this.store.get(msg.sessionId)
+        if (s) await execFileP('open', [join(s.cwd, msg.path)], {}).catch((e) => this.send(ws, { t: 'error', message: (e as Error).message }))
+        return
+      }
+      case 'tunnel.config': {
+        const cfg = cfgLoad()
+        cfg.cloudflareTunnelToken = msg.token.trim() || undefined
+        cfg.cloudflareHostname = msg.hostname.trim().replace(/^https?:\/\//, '').replace(/\/$/, '') || undefined
+        saveConfig(cfg)
+        this.send(ws, { t: 'remote.info', info: await this.remoteInfo() })
+        return
+      }
+      case 'automations.list':
+        this.send(ws, { t: 'automations', automations: this.automations.all() })
+        return
+      case 'automations.save': {
+        const err = Automations.validate(msg.automation.cron)
+        if (err) {
+          this.send(ws, { t: 'error', message: `Ungültiger Cron-Ausdruck: ${err}` })
+          return
+        }
+        this.automations.save(msg.automation)
+        return
+      }
+      case 'automations.delete':
+        this.automations.delete(msg.id)
+        return
+      case 'automations.run':
+        void this.automations.trigger(msg.id)
+        return
       case 'session.setCwd': {
         const s = this.store.get(msg.id)
         if (!s) return
@@ -855,6 +986,57 @@ export class CoreServer {
     const n = { sessionId, title, body, kind }
     this.broadcast({ t: 'notify', ...n })
     this.onNotify(n)
+  }
+
+  /** Cost and token usage aggregated from result blocks. */
+  private stats(): UsageStats {
+    const empty = () => ({ turns: 0, costUsd: 0, inputTokens: 0, outputTokens: 0, durationMs: 0 })
+    const perProvider: UsageStats['perProvider'] = { claude: empty(), codex: empty() }
+    const days = new Map<string, UsageStats['perDay'][number]>()
+    const perSession: UsageStats['perSession'] = []
+    for (const s of this.store.list()) {
+      let turns = 0
+      let cost = 0
+      let tokens = 0
+      let lastAt = 0
+      for (const b of this.store.getBlocks(s.id)) {
+        if (b.kind !== 'result') continue
+        turns++
+        cost += b.costUsd ?? 0
+        tokens += (b.inputTokens ?? 0) + (b.outputTokens ?? 0)
+        lastAt = Math.max(lastAt, b.ts)
+        const p = perProvider[s.provider]
+        p.turns++
+        p.costUsd += b.costUsd ?? 0
+        p.inputTokens += b.inputTokens ?? 0
+        p.outputTokens += b.outputTokens ?? 0
+        p.durationMs += b.durationMs ?? 0
+        const day = new Date(b.ts).toISOString().slice(0, 10)
+        const d = days.get(day) ?? { day, costUsd: 0, turns: 0, claude: 0, codex: 0 }
+        d.costUsd += b.costUsd ?? 0
+        d.turns++
+        d[s.provider]++
+        days.set(day, d)
+      }
+      if (turns) perSession.push({ id: s.id, title: s.title, provider: s.provider, turns, costUsd: cost, tokens, lastAt })
+    }
+    return { perProvider, perDay: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)).slice(-60), perSession: perSession.sort((a, b) => b.lastAt - a.lastAt) }
+  }
+
+  private async runAutomation(a: Automation): Promise<{ ok: boolean; sessionId?: string; summary: string }> {
+    let sessionId = a.mode === 'session' ? a.sessionId : undefined
+    if (sessionId && !this.store.get(sessionId)) sessionId = undefined
+    if (!sessionId) {
+      const s = await this.createSession({ provider: a.provider, projectPath: a.cwd, useWorktree: !!a.useWorktree, title: `${a.name} · ${new Date().toLocaleString('de-CH', { dateStyle: 'short', timeStyle: 'short' })}` })
+      sessionId = s.id
+    }
+    if (this.running.has(sessionId)) return { ok: false, sessionId, summary: 'Session war beschäftigt, Lauf übersprungen' }
+    await this.prompt(sessionId, a.prompt)
+    const blocks = this.store.getBlocks(sessionId)
+    const result = [...blocks].reverse().find((b) => b.kind === 'result')
+    const last = [...blocks].reverse().find((b) => b.kind === 'assistant')
+    const ok = result?.kind === 'result' ? result.ok : true
+    return { ok, sessionId, summary: (last?.kind === 'assistant' ? last.text : '').replace(/\s+/g, ' ').slice(0, 200) || (ok ? 'Fertig' : 'Fehler') }
   }
 
   // ----------------------------------------------------------------- remote

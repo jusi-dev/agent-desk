@@ -44,6 +44,8 @@ export interface Session {
   groupId?: string
   /** Set when the session was imported from the CLI's own history. */
   imported?: boolean
+  /** Sessions created together in parallel mode share this id. */
+  pairId?: string
 }
 
 export interface Attachment {
@@ -215,7 +217,7 @@ export interface DiffFile {
   diff: string
 }
 
-export type TunnelKind = 'tailscale' | 'cloudflare' | 'ngrok'
+export type TunnelKind = 'tailscale' | 'cloudflare' | 'cloudflare-named' | 'ngrok'
 
 export interface TunnelState {
   kind: TunnelKind
@@ -291,6 +293,46 @@ export const PERMISSION_MODES: Record<Provider, PermissionModeOption[]> = {
   ]
 }
 
+export interface SavedPrompt {
+  id: string
+  title: string
+  body: string
+  updatedAt: number
+}
+
+export interface McpServerEntry {
+  provider: Provider
+  name: string
+  status: 'connected' | 'failed' | 'needs-auth' | 'pending' | 'disabled' | 'unknown'
+  source: string
+  tools?: number
+  detail?: string
+  command?: string
+}
+
+export interface Automation {
+  id: string
+  name: string
+  cron: string
+  enabled: boolean
+  provider: Provider
+  cwd: string
+  prompt: string
+  /** 'new' starts a fresh session per run, 'session' appends to an existing one. */
+  mode: 'new' | 'session'
+  sessionId?: string
+  useWorktree?: boolean
+  lastRun?: number
+  nextRun?: number
+  history: { at: number; ok: boolean; sessionId?: string; summary: string }[]
+}
+
+export interface UsageStats {
+  perProvider: Record<Provider, { turns: number; costUsd: number; inputTokens: number; outputTokens: number; durationMs: number }>
+  perDay: { day: string; costUsd: number; turns: number; claude: number; codex: number }[]
+  perSession: { id: string; title: string; provider: Provider; turns: number; costUsd: number; tokens: number; lastAt: number }[]
+}
+
 export interface CreateSessionInput {
   provider: Provider
   projectPath: string
@@ -316,6 +358,20 @@ export type ClientMessage =
   | { t: 'session.open'; id: string }
   | { t: 'session.rename'; id: string; title: string }
   | { t: 'session.setCwd'; id: string; cwd: string }
+  | { t: 'session.createParallel'; req: string; input: { projectPath: string; title?: string; prompt: string; providers: Provider[]; useWorktree: boolean } }
+  | { t: 'stats.get' }
+  | { t: 'prompts.list' }
+  | { t: 'prompts.save'; prompt: Partial<SavedPrompt> & { title: string; body: string } }
+  | { t: 'prompts.delete'; id: string }
+  | { t: 'mcp.list'; sessionId?: string }
+  | { t: 'mcp.action'; provider: Provider; name: string; action: 'reconnect' | 'enable' | 'disable' | 'reload'; sessionId?: string }
+  | { t: 'diff.revert'; sessionId: string; path: string; hunk?: string }
+  | { t: 'diff.open'; sessionId: string; path: string }
+  | { t: 'tunnel.config'; token: string; hostname: string }
+  | { t: 'automations.list' }
+  | { t: 'automations.save'; automation: Partial<Automation> & { name: string; cron: string; provider: Provider; cwd: string; prompt: string } }
+  | { t: 'automations.delete'; id: string }
+  | { t: 'automations.run'; id: string }
   | { t: 'session.settings'; id: string; model?: string | null; effort?: string | null; permissionMode?: string | null }
   | { t: 'session.fork'; req: string; input: ForkSessionInput }
   | { t: 'session.rewind'; sessionId: string; blockId: string; restoreFiles: boolean }
@@ -377,6 +433,10 @@ export type ServerMessage =
   | { t: 'search.results'; query: string; results: SearchHit[] }
   | { t: 'github.info'; info: GitHubInfo }
   | { t: 'github.result'; sessionId: string; action: string; ok: boolean; message: string; url?: string }
+  | { t: 'stats'; stats: UsageStats }
+  | { t: 'prompts'; prompts: SavedPrompt[] }
+  | { t: 'mcp'; servers: McpServerEntry[]; errors: string[] }
+  | { t: 'automations'; automations: Automation[] }
   | { t: 'notify'; sessionId: string; title: string; body: string; kind: 'done' | 'approval' | 'error' }
   | { t: 'error'; message: string }
 

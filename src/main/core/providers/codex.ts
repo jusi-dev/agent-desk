@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { Attachment, Block, ImportCandidate, ModelOption, ProviderStatus, ProviderUsage, Session, SlashCommandInfo, TaskInfo } from '@shared/protocol'
+import type { Attachment, Block, ImportCandidate, ModelOption, ProviderStatus, ProviderUsage, Session, SlashCommandInfo, TaskInfo, McpServerEntry } from '@shared/protocol'
 import { type AgentProvider, type SessionSink, newId } from './types'
 import { findBin } from '../env'
 
@@ -669,6 +669,25 @@ export class CodexProvider implements AgentProvider {
       excludeTurns: true
     })
     return r.thread.id
+  }
+
+  async mcpServers(): Promise<McpServerEntry[]> {
+    await this.ensureServer()
+    const r = await this.request<{ data: Array<{ name: string; runtimeStatus: string | null; serverInfo: { name?: string; version?: string } | null; tools: Record<string, unknown>; toolsError: string | null; authStatus: string }> }>('mcpServerStatus/list', { cursor: null, limit: 100 })
+    return r.data.map((m) => {
+      const rs = m.runtimeStatus ?? ''
+      const status: McpServerEntry['status'] =
+        rs === 'connected' ? 'connected' : rs === 'failed' || rs === 'cancelled' || m.toolsError ? 'failed' : rs === 'disabled' ? 'disabled' : rs === 'authenticationRequired' || m.authStatus === 'notLoggedIn' ? 'needs-auth' : rs === 'starting' || rs === 'notStarted' ? 'pending' : 'unknown'
+      return { provider: 'codex', name: m.name, status, source: '~/.codex/config.toml', tools: Object.keys(m.tools ?? {}).length, detail: m.toolsError ?? (m.serverInfo?.name ? `${m.serverInfo.name} ${m.serverInfo.version ?? ''}`.trim() : m.runtimeStatus ?? undefined) }
+    })
+  }
+
+  async mcpAction(name: string, action: 'reconnect' | 'enable' | 'disable' | 'reload'): Promise<void> {
+    await this.ensureServer()
+    if (action === 'enable' || action === 'disable') {
+      await this.request('config/value/write', { keyPath: `mcp_servers.${name}.enabled`, value: action === 'enable', mergeStrategy: 'replace' })
+    }
+    await this.request('config/mcpServer/reload', {})
   }
 
   async stopTask(): Promise<void> {

@@ -10,6 +10,9 @@ export interface AppConfig {
   recentProjects: string[]
   /** Bind to all interfaces so phones on the LAN / Tailscale can reach the app. */
   listenAll: boolean
+  /** Cloudflare named tunnel (Zero Trust dashboard token) and its public hostname. */
+  cloudflareTunnelToken?: string
+  cloudflareHostname?: string
 }
 
 export function dataDir(): string {
@@ -50,4 +53,18 @@ export function rememberProject(path: string): void {
   const cfg = loadConfig()
   cfg.recentProjects = [path, ...cfg.recentProjects.filter((p) => p !== path)].slice(0, 20)
   saveConfig(cfg)
+}
+
+/** Small JSON document store in the data dir (prompts, automations …). */
+export function readJson<T>(name: string, fallback: T): T {
+  const f = join(dataDir(), name)
+  try {
+    return existsSync(f) ? (JSON.parse(readFileSync(f, 'utf8')) as T) : fallback
+  } catch {
+    return fallback
+  }
+}
+
+export function writeJson(name: string, value: unknown): void {
+  writeFileSync(join(dataDir(), name), JSON.stringify(value, null, 2))
 }

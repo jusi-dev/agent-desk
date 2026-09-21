@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import type { Attachment, Block, ModelOption, ProviderStatus, ProviderUsage, Session, SlashCommandInfo, TaskInfo, UsageWindow } from '@shared/protocol'
+import type { Attachment, Block, ModelOption, ProviderStatus, ProviderUsage, Session, SlashCommandInfo, TaskInfo, UsageWindow, McpServerEntry } from '@shared/protocol'
 import { type AgentProvider, type SessionSink, ResumeFailedError, newId } from './types'
 import { findBin } from '../env'
 
@@ -563,6 +563,56 @@ export class ClaudeProvider implements AgentProvider {
     } catch {
       live.abort.abort()
     }
+  }
+
+  /** Configured servers from ~/.claude.json (global + per project) and <cwd>/.mcp.json, status from a live process. */
+  async mcpServers(sessionId?: string): Promise<McpServerEntry[]> {
+    const out = new Map<string, McpServerEntry>()
+    const add = (name: string, cfg: Record<string, unknown>, source: string) => {
+      const command = typeof cfg.command === 'string' ? [cfg.command, ...((cfg.args as string[]) ?? [])].join(' ') : typeof cfg.url === 'string' ? cfg.url : undefined
+      out.set(name, { provider: 'claude', name, status: 'unknown', source, command })
+    }
+    const home = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude')
+    try {
+      const j = JSON.parse(readFileSync(join(homedir(), '.claude.json'), 'utf8')) as { mcpServers?: Record<string, Record<string, unknown>>; projects?: Record<string, { mcpServers?: Record<string, Record<string, unknown>> }> }
+      for (const [n, c] of Object.entries(j.mcpServers ?? {})) add(n, c, 'global (~/.claude.json)')
+      const live = sessionId ? this.live.get(sessionId) : undefined
+      const cwd = live ? undefined : undefined
+      void cwd
+      for (const [proj, p] of Object.entries(j.projects ?? {})) for (const [n, c] of Object.entries(p.mcpServers ?? {})) if (!out.has(n)) add(n, c, `Projekt ${proj}`)
+    } catch {
+      /* no ~/.claude.json */
+    }
+    for (const f of [join(home, 'settings.json'), join(home, 'settings.local.json')]) {
+      try {
+        const j = JSON.parse(readFileSync(f, 'utf8')) as { mcpServers?: Record<string, Record<string, unknown>> }
+        for (const [n, c] of Object.entries(j.mcpServers ?? {})) if (!out.has(n)) add(n, c, f.replace(homedir(), '~'))
+      } catch {
+        /* ignore */
+      }
+    }
+    // Live status wins over config.
+    const live = (sessionId && this.live.get(sessionId)) || [...this.live.values()][0]
+    if (live) {
+      try {
+        for (const st of await live.q.mcpServerStatus()) {
+          const e = out.get(st.name) ?? { provider: 'claude' as const, name: st.name, status: 'unknown' as const, source: 'Session' }
+          e.status = st.status
+          e.detail = st.serverInfo?.name ? `${st.serverInfo.name} ${st.serverInfo.version ?? ''}`.trim() : e.detail
+          out.set(st.name, e)
+        }
+      } catch (e) {
+        console.warn('[claude] mcpServerStatus failed', (e as Error).message)
+      }
+    }
+    return [...out.values()]
+  }
+
+  async mcpAction(name: string, action: 'reconnect' | 'enable' | 'disable' | 'reload', sessionId?: string): Promise<void> {
+    const live = (sessionId && this.live.get(sessionId)) || [...this.live.values()][0]
+    if (!live) throw new Error('Keine laufende Claude-Session. Zuerst einen Prompt senden, dann MCP-Aktionen ausführen.')
+    if (action === 'reconnect' || action === 'reload') await live.q.reconnectMcpServer(name)
+    else await live.q.toggleMcpServer(name, action === 'enable')
   }
 
   async stopTask(sessionId: string, taskId: string): Promise<void> {

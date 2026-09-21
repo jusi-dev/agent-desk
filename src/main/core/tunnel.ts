@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { promisify } from 'node:util'
 import type { TunnelKind, TunnelState } from '@shared/protocol'
 import { findBin } from './env'
+import { loadConfig } from './config'
 
 const exec = promisify(execFile)
 
@@ -23,7 +24,7 @@ export class TunnelManager {
   private bin(kind: TunnelKind): string | null {
     // Prefer the app's own CLI on macOS: a Homebrew `tailscale` may not match the running tailscaled.
     if (kind === 'tailscale') return (existsSync('/Applications/Tailscale.app/Contents/MacOS/Tailscale') ? '/Applications/Tailscale.app/Contents/MacOS/Tailscale' : null) ?? findBin('tailscale')
-    if (kind === 'cloudflare') return findBin('cloudflared')
+    if (kind === 'cloudflare' || kind === 'cloudflare-named') return findBin('cloudflared')
     return findBin('ngrok')
   }
 
@@ -34,15 +35,22 @@ export class TunnelManager {
   }
 
   async list(): Promise<TunnelState[]> {
-    const kinds: TunnelKind[] = ['tailscale', 'cloudflare', 'ngrok']
+    const kinds: TunnelKind[] = ['cloudflare-named', 'cloudflare', 'tailscale', 'ngrok']
+    const cfg = loadConfig()
     const hints: Record<TunnelKind, string> = {
+      'cloudflare-named': cfg.cloudflareTunnelToken ? `Feste Adresse: https://${cfg.cloudflareHostname ?? '?'}` : 'Token und Hostname aus dem Cloudflare-Zero-Trust-Dashboard eintragen',
       tailscale: 'Tailscale auf Mac und Handy, dann HTTPS-URL im Tailnet',
-      cloudflare: 'brew install cloudflared, öffentliche URL ohne Konto',
+      cloudflare: 'Öffentliche URL ohne Konto, wechselt bei jedem Start',
       ngrok: 'brew install ngrok + ngrok config add-authtoken'
     }
     for (const k of kinds) {
       if (!this.states.has(k)) this.states.set(k, { kind: k, available: !!this.bin(k), status: 'stopped', detail: hints[k] })
       else this.states.get(k)!.available = !!this.bin(k)
+      if (k === 'cloudflare-named') {
+        const st = this.states.get(k)!
+        st.available = !!this.bin(k) && !!cfg.cloudflareTunnelToken && !!cfg.cloudflareHostname
+        if (st.status === 'stopped') st.detail = hints[k]
+      }
     }
     if (this.states.get('tailscale')?.status === 'stopped') await this.detectTailscaleServe()
     return kinds.map((k) => this.states.get(k)!)
@@ -99,11 +107,22 @@ export class TunnelManager {
       return
     }
     if (this.procs.has(kind)) return
-    const args = kind === 'cloudflare' ? ['tunnel', '--url', `http://127.0.0.1:${this.port}`, '--no-autoupdate'] : ['http', String(this.port), '--log', 'stdout', '--log-format', 'json']
+    const cfg = loadConfig()
+    const args =
+      kind === 'cloudflare'
+        ? ['tunnel', '--url', `http://127.0.0.1:${this.port}`, '--no-autoupdate']
+        : kind === 'cloudflare-named'
+          ? ['tunnel', '--no-autoupdate', 'run', '--token', cfg.cloudflareTunnelToken ?? '', '--url', `http://127.0.0.1:${this.port}`]
+          : ['http', String(this.port), '--log', 'stdout', '--log-format', 'json']
     const proc = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] })
     this.procs.set(kind, proc)
     this.set(kind, { status: 'starting', url: undefined, detail: undefined })
     const onLine = (line: string) => {
+      if (kind === 'cloudflare-named') {
+        if (/Registered tunnel connection|Connection .* registered/i.test(line)) this.set(kind, { status: 'running', url: `https://${cfg.cloudflareHostname}` })
+        if (/error|ERR/i.test(line) && this.states.get(kind)?.status !== 'running') this.set(kind, { detail: line.replace(/^.*?(ERR|error)/, '').slice(0, 200) })
+        return
+      }
       const m = line.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/) ?? line.match(/"url":"(https:\/\/[^"]+ngrok[^"]*)"/)
       if (m) this.set(kind, { status: 'running', url: m[1] ?? m[0] })
       if (/error|ERR/i.test(line) && this.states.get(kind)?.status !== 'running') this.set(kind, { detail: line.slice(0, 200) })

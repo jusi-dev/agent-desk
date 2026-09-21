@@ -1,12 +1,15 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Check, Loader2, Play, Square } from 'lucide-react'
 import type { TunnelKind } from '@shared/protocol'
 import { useStore } from '../lib/store'
 
-const NAMES: Record<TunnelKind, string> = { tailscale: 'Tailscale Serve', cloudflare: 'Cloudflare Tunnel', ngrok: 'ngrok' }
+const NAMES: Record<TunnelKind, string> = { 'cloudflare-named': 'Cloudflare Tunnel (feste Adresse)', tailscale: 'Tailscale Serve', cloudflare: 'Cloudflare Quick Tunnel', ngrok: 'ngrok' }
 
 export function RemoteDialog() {
   const { client, remote, setDialog, isDesktop } = useStore()
+  const [cfToken, setCfToken] = useState('')
+  const [cfHost, setCfHost] = useState('')
+  const [showCf, setShowCf] = useState(false)
   useEffect(() => {
     client?.send({ t: 'remote.info' })
   }, [client])
@@ -70,6 +73,29 @@ export function RemoteDialog() {
                 Tailscale: HTTPS im Tailnet, Handy braucht die Tailscale-App. Cloudflare/ngrok: öffentliche HTTPS-URL, der Zugriff bleibt
                 durch das Token geschützt. HTTPS ist Voraussetzung für Benachrichtigungen und „Zum Home-Bildschirm“ auf iOS.
               </span>
+            </div>
+            <div className="field">
+              <button className="ghost small" onClick={() => setShowCf(!showCf)}>
+                {showCf ? 'Cloudflare-Konfiguration ausblenden' : 'Feste Cloudflare-Adresse einrichten…'}
+              </button>
+              {showCf && (
+                <div className="prompt-edit">
+                  <span className="dim small">
+                    Im Cloudflare-Dashboard unter Zero Trust → Networks → Tunnels einen Tunnel anlegen, als Public Hostname eine Subdomain deiner
+                    Domain auf <code>http://localhost:{remote.port}</code> zeigen lassen und den Tunnel-Token hier eintragen.
+                  </span>
+                  <input className="input" placeholder="Tunnel-Token (eyJ…)" value={cfToken} onChange={(e) => setCfToken(e.target.value)} />
+                  <input className="input" placeholder="Hostname, z. B. desk.example.ch" value={cfHost} onChange={(e) => setCfHost(e.target.value)} />
+                  <div className="row">
+                    <button className="primary small" disabled={!cfToken.trim() || !cfHost.trim()} onClick={() => (client?.send({ t: 'tunnel.config', token: cfToken, hostname: cfHost }), setCfToken(''), setShowCf(false))}>
+                      Speichern
+                    </button>
+                    <button className="ghost small" onClick={() => client?.send({ t: 'tunnel.config', token: '', hostname: '' })}>
+                      Entfernen
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
             <label className="field">
               <span>Zugriffs-Token</span>

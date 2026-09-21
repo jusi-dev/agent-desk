@@ -62,7 +62,11 @@ npm run dist       # erzeugt dist/Agent Desk.app und .dmg (unsigniert)
    - **Tailscale Serve**: HTTPS-URL im Tailnet (`https://<mac>.<tailnet>.ts.net`), Handy braucht die
      Tailscale-App. Beim ersten Start muss Serve einmalig im Tailnet freigeschaltet werden; der
      Link dazu erscheint im Dialog. Die Serve-Konfiguration bleibt bis „Stopp“ bestehen.
-   - **Cloudflare Tunnel** (`brew install cloudflared`): öffentliche `trycloudflare.com`-URL ohne Konto.
+   - **Cloudflare Tunnel, feste Adresse**: im Zero-Trust-Dashboard einen Tunnel anlegen, Public
+     Hostname auf `http://localhost:47821` zeigen lassen, Token und Hostname im Remote-Dialog
+     eintragen. Die Adresse bleibt über Neustarts stabil.
+   - **Cloudflare Quick Tunnel** (`brew install cloudflared`): öffentliche `trycloudflare.com`-URL ohne
+     Konto, wechselt bei jedem Start.
    - **ngrok** (`brew install ngrok` + Authtoken): öffentliche URL.
    Die App bindet nur lokale Interfaces; jede Verbindung braucht das Token. HTTPS über einen Tunnel ist
    Voraussetzung für Web-Benachrichtigungen und „Zum Home-Bildschirm“ auf iOS.
@@ -156,6 +160,29 @@ verschieben. Gruppen liegen in `data/groups.json`.
 und Codex (`thread/list` des App-Servers) aufgelistet und können in Agent Desk übernommen werden.
 Importierte Sessions behalten ihre Provider-ID und werden beim nächsten Prompt fortgesetzt
 (Claude `resume`, Codex `thread/resume`).
+
+## Werkzeuge (Raster-Symbol in der Sidebar)
+
+- **Nutzung und Kosten**: Turns, Tokens und Dauer pro Anbieter, Turns pro Tag, Kosten pro Session
+  (bei Claude als Listenpreis-Äquivalent aus den Result-Daten; beide Anbieter laufen über das Abo).
+- **Prompt-Bibliothek**: wiederverwendbare Prompts, per Klick ins Eingabefeld einfügen (auch über das
+  Buch-Symbol unter dem Eingabefeld).
+- **MCP-Server**: Konfiguration und Live-Status beider Anbieter, neu verbinden, aktivieren/deaktivieren.
+  Claude braucht dafür eine laufende Session, Codex antwortet über den App-Server.
+- **Automationen**: Prompts nach Cron-Zeitplan, solange die App läuft. Jeder Lauf startet eine neue
+  Session oder hängt an eine bestehende an; die letzten Läufe sind verlinkt. Claude-Cron und
+  Codex-Automationen sind über die SDKs nicht steuerbar, daher diese anbieterunabhängige Variante.
+
+## Diff-Review
+
+Im Diff-Tab pro Datei: im Standardprogramm öffnen, Kommentar an den Agenten (landet im Eingabefeld),
+Datei verwerfen. Pro Hunk: verwerfen (`git apply -R`) oder kommentieren.
+
+## Parallel-Modus
+
+„Neue Session“ → „Parallel“ schickt denselben Prompt an Claude und Codex, je in einem eigenen
+Worktree. Beide Sessions sind verknüpft; „Vergleich“ im Header zeigt die geänderten Dateien und die
+letzte Antwort nebeneinander.
 
 ## Worktrees
 

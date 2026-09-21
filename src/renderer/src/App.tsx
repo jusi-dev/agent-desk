@@ -8,6 +8,11 @@ import { RemoteDialog } from './components/RemoteDialog'
 import { TokenPrompt } from './components/TokenPrompt'
 import { ImportDialog } from './components/ImportDialog'
 import { UsageDialog } from './components/UsageDialog'
+import { StatsDialog } from './components/StatsDialog'
+import { PromptsDialog } from './components/PromptsDialog'
+import { McpDialog } from './components/McpDialog'
+import { AutomationsDialog } from './components/AutomationsDialog'
+import { CompareDialog } from './components/CompareDialog'
 import { SearchDialog } from './components/SearchDialog'
 import { AppMark } from './components/icons'
 import { Plus } from 'lucide-react'
@@ -85,6 +90,11 @@ export function App() {
       {dialog === 'remote' && <RemoteDialog />}
       {dialog === 'import' && <ImportDialog />}
       {dialog === 'usage' && <UsageDialog />}
+      {dialog === 'stats' && <StatsDialog />}
+      {dialog === 'prompts' && <PromptsDialog />}
+      {dialog === 'mcp' && <McpDialog />}
+      {dialog === 'automations' && <AutomationsDialog />}
+      {dialog === 'compare' && <CompareDialog />}
       {dialog === 'search' && <SearchDialog />}
     </div>
   )

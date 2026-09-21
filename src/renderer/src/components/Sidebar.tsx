@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { usePointerDrag } from '../lib/dnd'
 import { UsageMini } from './UsageDialog'
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Download, FolderPlus, Gauge, Search, MoreHorizontal, Pencil, Plus, Smartphone, Trash2, X } from 'lucide-react'
+import { Archive, ArchiveRestore, BarChart3, BookMarked, CalendarClock, ChevronDown, ChevronRight, Download, FolderPlus, Gauge, LayoutGrid, Plug, Search, MoreHorizontal, Pencil, Plus, Smartphone, Trash2, X } from 'lucide-react'
 import { useStore } from '../lib/store'
 import type { Group, Session } from '@shared/protocol'
 import { ProviderBadge } from './icons'
@@ -24,6 +24,7 @@ export function Sidebar() {
   }
   const [newGroup, setNewGroup] = useState<string | null>(null)
   const [showArchive, setShowArchive] = useState(false)
+  const [tools, setTools] = useState(false)
   const archived = sessions.filter((s) => s.archived)
 
   const createGroup = () => {
@@ -138,7 +139,7 @@ export function Sidebar() {
   )
 
   return (
-    <aside className="sidebar" onClick={() => menuFor && setMenuFor(null)}>
+    <aside className="sidebar" onClick={() => (menuFor && setMenuFor(null), tools && setTools(false))}>
       <div className="sidebar-head">
         {isDesktop && <div className="traffic-space" />}
         <button className="primary block with-icon" onClick={() => setDialog('new')}>
@@ -247,6 +248,27 @@ export function Sidebar() {
         <button className="ghost with-icon" title="Kontingent" onClick={() => setDialog('usage')}>
           <Gauge size={15} />
         </button>
+        <span className="tools-wrap">
+          <button className="ghost with-icon" title="Werkzeuge" onClick={(e) => (e.stopPropagation(), setTools(!tools))}>
+            <LayoutGrid size={15} />
+          </button>
+          {tools && (
+            <div className="menu up" onClick={(e) => e.stopPropagation()}>
+              <button onClick={() => (setDialog('stats'), setTools(false))}>
+                <BarChart3 size={13} /> Nutzung und Kosten
+              </button>
+              <button onClick={() => (setDialog('prompts'), setTools(false))}>
+                <BookMarked size={13} /> Prompt-Bibliothek
+              </button>
+              <button onClick={() => (setDialog('mcp'), setTools(false))}>
+                <Plug size={13} /> MCP-Server
+              </button>
+              <button onClick={() => (setDialog('automations'), setTools(false))}>
+                <CalendarClock size={13} /> Automationen
+              </button>
+            </div>
+          )}
+        </span>
         <button className="ghost with-icon" title="Vom Handy steuern" onClick={() => setDialog('remote')}>
           <Smartphone size={15} />
         </button>
