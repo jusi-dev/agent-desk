@@ -668,6 +668,13 @@ export class CoreServer {
     }
     this.running.add(sessionId)
     if (queuedBlockId) this.removeBlock(sessionId, queuedBlockId)
+    if (!existsSync(s.cwd)) {
+      // Imported or old sessions may point at a folder that is gone (e.g. a temporary workspace).
+      const fallback = existsSync(s.projectPath) ? s.projectPath : homedir()
+      this.patchSession(sessionId, { cwd: fallback, worktree: undefined })
+      this.upsertBlock(sessionId, { kind: 'system', id: newId(), ts: Date.now(), level: 'warn', text: `Arbeitsverzeichnis ${s.cwd} existiert nicht mehr, verwende ${fallback}.` })
+      this.providers[s.provider].dispose(sessionId)
+    }
     const userBlockId = newId()
     const snapshot = (await takeSnapshot(s.cwd, s.id, userBlockId)) ?? undefined
     this.upsertBlock(sessionId, {

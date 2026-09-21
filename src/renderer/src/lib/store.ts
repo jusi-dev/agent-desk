@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { Block, DiffFile, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, ServerMessage, Session } from '@shared/protocol'
 import type { Client } from './ws'
 
-export type Tab = 'chat' | 'diff' | 'terminal'
+export type Tab = 'chat' | 'diff' | 'terminal' | 'tasks'
 
 interface State {
   client: Client | null

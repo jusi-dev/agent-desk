@@ -30,6 +30,8 @@ export interface Session {
   pendingContext?: string
   /** Tokens currently in the model context and the model's window, updated after each turn. */
   context?: { used: number; window: number; updatedAt: number }
+  /** Background tasks and sub-agents of the current provider process. */
+  tasks?: Record<string, TaskInfo>
   /** Claude: chain uuid to resume at on the next prompt (set by rewind). */
   resumeAt?: string
   /** Claude: uuid of the last assistant entry, the rewind point for the next user message. */
@@ -42,6 +44,21 @@ export interface Session {
   groupId?: string
   /** Set when the session was imported from the CLI's own history. */
   imported?: boolean
+}
+
+export interface TaskInfo {
+  id: string
+  description: string
+  kind: 'background' | 'subagent'
+  status: 'running' | 'completed' | 'failed' | 'stopped'
+  startedAt: number
+  endedAt?: number
+  /** Tool block that spawned it (Task/Bash). */
+  blockId?: string
+  lastTool?: string
+  summary?: string
+  tokens?: number
+  toolUses?: number
 }
 
 export interface Group {
@@ -89,6 +106,8 @@ export type Block =
       /** Background task id (Claude Code); allows stopping it while the chat stays usable. */
       taskId?: string
       background?: boolean
+      /** Compact log of what a sub-agent did inside this tool call. */
+      activity?: { ts: number; text: string }[]
     }
   | {
       kind: 'question'

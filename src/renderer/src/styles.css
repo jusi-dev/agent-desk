@@ -452,3 +452,19 @@ body.dragging [data-drop] { pointer-events: auto; }
 .tool-bg { font-size: 10.5px; color: var(--fg-3); text-transform: uppercase; letter-spacing: 0.05em; border: 1px solid var(--line-strong); border-radius: 999px; padding: 0 6px; }
 .tool-stop { display: inline-flex; color: var(--err); padding: 3px; border-radius: 5px; }
 .tool-stop:hover { background: color-mix(in srgb, var(--err) 15%, transparent); }
+
+/* tasks panel */
+.tasks { display: flex; flex-direction: column; gap: 8px; padding: 12px; overflow-y: auto; }
+.task { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2); }
+.task.running { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.task.failed, .task.stopped { opacity: 0.7; }
+.task-icon { color: var(--fg-3); margin-top: 2px; }
+.task-main { flex: 1; min-width: 0; }
+.task-title { font-weight: 500; overflow-wrap: anywhere; }
+.task-summary { font-size: 12.5px; color: var(--fg-2); margin-top: 4px; overflow-wrap: anywhere; }
+.task-status { display: inline-flex; margin-top: 3px; color: var(--fg-3); }
+.task-status.completed { color: var(--ok); }
+.task-status.failed { color: var(--err); }
+.tab-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; margin-left: 5px; border-radius: 999px; background: var(--ok); color: #fff; font-size: 10.5px; font-weight: 600; }
+.activity { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 12px; max-height: 240px; overflow: auto; }
+.activity-row { overflow-wrap: anywhere; }

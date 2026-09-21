@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { Block, ImportCandidate, ModelOption, ProviderStatus, ProviderUsage, Session } from '@shared/protocol'
+import type { Block, ImportCandidate, ModelOption, ProviderStatus, ProviderUsage, Session, TaskInfo } from '@shared/protocol'
 import { type AgentProvider, type SessionSink, newId } from './types'
 import { findBin } from '../env'
 
@@ -46,6 +46,7 @@ interface RpcResponse { id: number; result?: unknown; error?: { code: number; me
 interface RpcNotification { method: string; params?: unknown }
 
 interface ThreadState {
+  tasks: Map<string, TaskInfo>
   sessionId: string
   sink: SessionSink
   turnId: string | null
@@ -315,6 +316,15 @@ export class CodexProvider implements AgentProvider {
       }
       case 'item/started': {
         const item = p.item as ThreadItem
+        if (item.type === 'collabAgentToolCall') {
+          const i = item as unknown as { id: string; tool: string; prompt: string | null; status: string }
+          t.tasks.set(i.id, { id: i.id, description: i.prompt?.slice(0, 120) || `Sub-Agent (${i.tool})`, kind: 'subagent', status: 'running', startedAt: ts, blockId: i.id })
+          t.sink.patch({ tasks: Object.fromEntries(t.tasks) })
+          const b: Block = { kind: 'tool', id: i.id, ts, name: 'Agent', title: i.prompt?.slice(0, 160) || i.tool, status: 'running', background: true }
+          t.blocks.set(i.id, b)
+          t.sink.upsert(b)
+          break
+        }
         if (item.type === 'agentMessage') {
           const b: Block = { kind: 'assistant', id: item.id, ts, text: '', streaming: true }
           t.blocks.set(item.id, b)
@@ -363,6 +373,18 @@ export class CodexProvider implements AgentProvider {
       }
       case 'item/completed': {
         const item = p.item as ThreadItem
+        if (item.type === 'collabAgentToolCall') {
+          const i = item as unknown as { id: string; status: string }
+          const task = t.tasks.get(i.id)
+          if (task) {
+            task.status = /fail|error/i.test(i.status) ? 'failed' : 'completed'
+            task.endedAt = ts
+            t.sink.patch({ tasks: Object.fromEntries(t.tasks) })
+          }
+          const b = t.blocks.get(i.id)
+          if (b && b.kind === 'tool') t.sink.upsert({ ...b, status: task?.status === 'failed' ? 'error' : 'done', background: false })
+          break
+        }
         if (item.type === 'agentMessage') {
           const i = item as Extract<ThreadItem, { type: 'agentMessage' }>
           const b: Block = { kind: 'assistant', id: i.id, ts, text: i.text, streaming: false }
@@ -475,7 +497,7 @@ export class CodexProvider implements AgentProvider {
       sink.patch({ model: r.model })
     }
     sink.patch({ providerSessionId: threadId })
-    const st: ThreadState = { sessionId: session.id, sink, turnId: null, blocks: new Map(), textById: new Map(), resolveTurn: null }
+    const st: ThreadState = { tasks: new Map(), sessionId: session.id, sink, turnId: null, blocks: new Map(), textById: new Map(), resolveTurn: null }
     this.threads.set(threadId, st)
     this.bySession.set(session.id, threadId)
     return st

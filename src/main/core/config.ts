@@ -13,7 +13,8 @@ export interface AppConfig {
 }
 
 export function dataDir(): string {
-  const dir = join(app.getPath('userData'), 'data')
+  // AGENT_DESK_DATA lets a second (dev/test) instance run beside the installed app.
+  const dir = process.env.AGENT_DESK_DATA ?? join(app.getPath('userData'), 'data')
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
   return dir
 }
@@ -31,7 +32,7 @@ export function loadConfig(): AppConfig {
     cfg = {}
   }
   cached = {
-    port: cfg.port ?? DEFAULT_PORT,
+    port: Number(process.env.AGENT_DESK_PORT) || cfg.port || DEFAULT_PORT,
     token: cfg.token ?? randomBytes(24).toString('base64url'),
     recentProjects: cfg.recentProjects ?? [],
     listenAll: cfg.listenAll ?? true

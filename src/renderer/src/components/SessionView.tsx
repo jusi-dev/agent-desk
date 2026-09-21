@@ -5,6 +5,7 @@ import { useStore } from '../lib/store'
 import { ChatView } from './ChatView'
 import { DiffView } from './DiffView'
 import { TerminalView } from './TerminalView'
+import { TasksPanel, runningTasks } from './TasksPanel'
 import { ProviderBadge } from './icons'
 import { ForkDialog } from './ForkDialog'
 
@@ -72,9 +73,10 @@ export function SessionView({ session }: { session: Session }) {
         </div>
         <div className="head-row second">
           <nav className="tabs">
-            {(['chat', 'diff', 'terminal'] as const).map((t) => (
+            {(['chat', 'diff', 'terminal', 'tasks'] as const).map((t) => (
               <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
-                {t === 'chat' ? 'Chat' : t === 'diff' ? 'Diff' : 'Terminal'}
+                {t === 'chat' ? 'Chat' : t === 'diff' ? 'Diff' : t === 'terminal' ? 'Terminal' : 'Tasks'}
+                {t === 'tasks' && runningTasks(session).length > 0 && <span className="tab-badge">{runningTasks(session).length}</span>}
               </button>
             ))}
           </nav>
@@ -100,6 +102,7 @@ export function SessionView({ session }: { session: Session }) {
       <div className="session-body">
         {tab === 'chat' && <ChatView session={session} />}
         {tab === 'diff' && <DiffView session={session} />}
+        {tab === 'tasks' && <TasksPanel session={session} />}
         <TerminalView session={session} visible={tab === 'terminal'} />
       </div>
       {fork && <ForkDialog session={session} onClose={() => setFork(false)} />}

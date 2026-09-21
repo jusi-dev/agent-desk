@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import type { Block, ModelOption, ProviderStatus, ProviderUsage, Session, UsageWindow } from '@shared/protocol'
+import type { Block, ModelOption, ProviderStatus, ProviderUsage, Session, TaskInfo, UsageWindow } from '@shared/protocol'
 import { type AgentProvider, type SessionSink, newId } from './types'
 import { findBin } from '../env'
 
@@ -126,6 +126,7 @@ interface Live {
   thinkBlock: Extract<Block, { kind: 'thinking' }> | null
   tools: Map<string, Extract<Block, { kind: 'tool' }>>
   tasks: Map<string, string> // taskId -> block id
+  taskInfo: Map<string, TaskInfo>
   lastAssistantUuid?: string
   pumping: Promise<void>
 }
@@ -226,6 +227,7 @@ export class ClaudeProvider implements AgentProvider {
       thinkBlock: null,
       tools: new Map(),
       tasks: new Map(),
+      taskInfo: new Map(),
       pumping: Promise.resolve()
     }
     const options: Options = {
@@ -271,6 +273,24 @@ export class ClaudeProvider implements AgentProvider {
     return live
   }
 
+  private publishTasks(live: Live): void {
+    live.sink.patch({ tasks: Object.fromEntries(live.taskInfo) })
+  }
+
+  private addActivity(live: Live, parentToolUseId: string, text: string): void {
+    const parent = live.tools.get(parentToolUseId)
+    if (!parent) return
+    const activity = [...(parent.activity ?? []), { ts: Date.now(), text: text.slice(0, 300) }].slice(-200)
+    const next = { ...parent, activity }
+    live.tools.set(parentToolUseId, next)
+    live.sink.upsert(next)
+    const task = [...live.taskInfo.values()].find((t) => t.blockId === parentToolUseId)
+    if (task) {
+      task.lastTool = text.split(':')[0].slice(0, 40)
+      this.publishTasks(live)
+    }
+  }
+
   private finishStreaming(live: Live): void {
     if (live.textBlock?.streaming) live.sink.upsert({ ...live.textBlock, streaming: false })
     if (live.thinkBlock?.streaming) live.sink.upsert({ ...live.thinkBlock, streaming: false })
@@ -306,7 +326,45 @@ export class ClaudeProvider implements AgentProvider {
               }
               live.tools.set(id, b)
               sink().upsert(b)
+              const isAgent = !!msg.subagent_type || /agent|workflow|skill/i.test(msg.task_type ?? '')
+              live.taskInfo.set(msg.task_id, {
+                id: msg.task_id,
+                description: msg.description,
+                kind: isAgent ? 'subagent' : 'background',
+                status: 'running',
+                startedAt: Date.now(),
+                blockId: id
+              })
+              this.publishTasks(live)
+            } else if (msg.subtype === 'task_progress') {
+              const t = live.taskInfo.get(msg.task_id)
+              if (t) {
+                t.lastTool = msg.last_tool_name ?? t.lastTool
+                t.summary = msg.summary ?? t.summary
+                t.tokens = msg.usage?.total_tokens
+                t.toolUses = msg.usage?.tool_uses
+                if (msg.subagent_type) t.kind = 'subagent'
+                this.publishTasks(live)
+              }
+            } else if (msg.subtype === 'task_updated') {
+              const t = live.taskInfo.get(msg.task_id)
+              if (t) {
+                if (msg.patch.description) t.description = msg.patch.description
+                if (msg.patch.status === 'completed') t.status = 'completed'
+                else if (msg.patch.status === 'failed') t.status = 'failed'
+                else if (msg.patch.status === 'killed') t.status = 'stopped'
+                if (msg.patch.error) t.summary = msg.patch.error
+                if (t.status !== 'running') t.endedAt = Date.now()
+                this.publishTasks(live)
+              }
             } else if (msg.subtype === 'task_notification') {
+              const t = live.taskInfo.get(msg.task_id)
+              if (t) {
+                t.status = msg.status
+                t.summary = msg.summary || t.summary
+                t.endedAt = Date.now()
+                this.publishTasks(live)
+              }
               const id = live.tasks.get(msg.task_id) ?? msg.tool_use_id
               const b = id ? live.tools.get(id) : undefined
               if (b) {
@@ -321,6 +379,7 @@ export class ClaudeProvider implements AgentProvider {
             break
           }
           case 'stream_event': {
+            if (msg.parent_tool_use_id) break // sub-agent streaming is summarised via 'assistant' below
             const ev = msg.event
             if (ev.type === 'content_block_start') {
               const cb = ev.content_block
@@ -346,6 +405,13 @@ export class ClaudeProvider implements AgentProvider {
             break
           }
           case 'assistant': {
+            if (msg.parent_tool_use_id) {
+              for (const c of msg.message.content) {
+                if (c.type === 'tool_use') this.addActivity(live, msg.parent_tool_use_id, `${c.name}: ${summarizeToolInput(c.name, (c.input ?? {}) as Record<string, unknown>)}`)
+                else if (c.type === 'text' && c.text.trim()) this.addActivity(live, msg.parent_tool_use_id, `Text: ${c.text.trim().replace(/\s+/g, ' ')}`)
+              }
+              break
+            }
             live.lastAssistantUuid = msg.uuid
             for (const c of msg.message.content) {
               if (c.type === 'tool_use') {
@@ -369,6 +435,7 @@ export class ClaudeProvider implements AgentProvider {
             break
           }
           case 'user': {
+            if (msg.parent_tool_use_id) break
             const content = msg.message.content
             if (Array.isArray(content)) {
               for (const c of content) {
@@ -463,7 +530,15 @@ export class ClaudeProvider implements AgentProvider {
   }
 
   async stopTask(sessionId: string, taskId: string): Promise<void> {
-    await this.live.get(sessionId)?.q.stopTask(taskId)
+    const live = this.live.get(sessionId)
+    if (!live) return
+    await live.q.stopTask(taskId)
+    const t = live.taskInfo.get(taskId)
+    if (t && t.status === 'running') {
+      t.status = 'stopped'
+      t.endedAt = Date.now()
+      this.publishTasks(live)
+    }
   }
 
   /** Claude Code branches the transcript: the next prompt resumes at the marker (needs a fresh process). */

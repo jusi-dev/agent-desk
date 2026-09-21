@@ -127,6 +127,7 @@ function ToolBlock({ block, sessionId }: { block: Extract<Block, { kind: 'tool' 
         <span className="tool-name">{block.name}</span>
         <span className="tool-title">{block.title}</span>
         {block.background && block.status === 'running' && <span className="tool-bg">Hintergrund</span>}
+        {block.activity && block.activity.length > 0 && block.status === 'running' && <span className="tool-bg">{block.activity.length} Schritte</span>}
         {block.taskId && block.status === 'running' && (
           <span
             className="tool-stop"
@@ -145,6 +146,15 @@ function ToolBlock({ block, sessionId }: { block: Extract<Block, { kind: 'tool' 
       </button>
       {open && (
         <div className="tool-body">
+          {block.activity && block.activity.length > 0 && (
+            <div className="activity">
+              {block.activity.map((a, i) => (
+                <div key={i} className="activity-row">
+                  <span className="dim small">{new Date(a.ts).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span> {a.text}
+                </div>
+              ))}
+            </div>
+          )}
           {block.input != null && block.name !== 'Bash' && <pre className="small">{JSON.stringify(block.input, null, 2)}</pre>}
           {block.output ? <pre>{block.output}</pre> : <span className="dim small">Keine Ausgabe</span>}
         </div>
