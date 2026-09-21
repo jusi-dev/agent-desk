@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Archive, ArchiveRestore, Columns2, FolderOpen, GitBranch, GitFork, Menu, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Columns2, FolderOpen, Globe, GitBranch, GitFork, Menu, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import type { Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
 import { ChatView } from './ChatView'
@@ -9,10 +9,9 @@ import { TasksPanel, runningTasks } from './TasksPanel'
 import { GitHubPanel } from './GitHubPanel'
 import { ProviderBadge } from './icons'
 import { ForkDialog } from './ForkDialog'
-import { BrowserView } from './BrowserView'
 
 export function SessionView({ session }: { session: Session }) {
-  const { tab, setTab, client, setSidebar, sidebarOpen } = useStore()
+  const { tab, setTab, client, setSidebar, sidebarOpen, browserPanel, setBrowserPanel } = useStore()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(session.title)
@@ -57,6 +56,9 @@ export function SessionView({ session }: { session: Session }) {
             )}
           </span>
           <span className={`status ${session.status}`}>{statusLabel(session.status)}</span>
+          <button className={`icon ${browserPanel ? 'on' : ''}`} title={browserPanel ? 'Browser-Panel schliessen' : 'Browser-Panel öffnen'} onClick={() => setBrowserPanel(!browserPanel)}>
+            <Globe size={17} />
+          </button>
           <div className="head-menu-wrap">
             <button className="icon" title="Mehr" onClick={(e) => (e.stopPropagation(), setMenu(!menu))}>
               <MoreHorizontal size={17} />
@@ -84,9 +86,9 @@ export function SessionView({ session }: { session: Session }) {
         </div>
         <div className="head-row second">
           <nav className="tabs">
-            {(['chat', 'diff', 'terminal', 'tasks', 'github', 'browser'] as const).map((t) => (
+            {(['chat', 'diff', 'terminal', 'tasks', 'github'] as const).map((t) => (
               <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
-                {t === 'chat' ? 'Chat' : t === 'diff' ? 'Diff' : t === 'terminal' ? 'Terminal' : t === 'tasks' ? 'Tasks' : t === 'github' ? 'GitHub' : 'Browser'}
+                {t === 'chat' ? 'Chat' : t === 'diff' ? 'Diff' : t === 'terminal' ? 'Terminal' : t === 'tasks' ? 'Tasks' : 'GitHub'}
                 {t === 'tasks' && runningTasks(session).length > 0 && <span className="tab-badge">{runningTasks(session).length}</span>}
               </button>
             ))}
@@ -142,7 +144,6 @@ export function SessionView({ session }: { session: Session }) {
         {tab === 'diff' && <DiffView session={session} />}
         {tab === 'tasks' && <TasksPanel session={session} />}
         {tab === 'github' && <GitHubPanel session={session} />}
-        {tab === 'browser' && <BrowserView visible={tab === 'browser'} />}
         <TerminalView session={session} visible={tab === 'terminal'} />
       </div>
       {fork && <ForkDialog session={session} onClose={() => setFork(false)} />}

@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { Block, DiffFile, GitHubInfo, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, SearchHit, ServerMessage, Session, SlashCommandInfo, Automation, McpServerEntry, SavedPrompt, UsageStats, BrowserStatus, ExternalAutomationInfo } from '@shared/protocol'
 import type { Client } from './ws'
 
-export type Tab = 'chat' | 'diff' | 'terminal' | 'tasks' | 'github' | 'browser'
+export type Tab = 'chat' | 'diff' | 'terminal' | 'tasks' | 'github'
 
 interface State {
   client: Client | null
@@ -25,6 +25,8 @@ interface State {
   automations: Automation[]
   externalAutomations: ExternalAutomationInfo[] | null
   browser: BrowserStatus | null
+  browserPanel: boolean
+  setBrowserPanel(open: boolean): void
   browserFrame: { pageId: string; data: string; meta: Record<string, number> } | null
   importCandidates: ImportCandidate[] | null
   importErrors: string[]
@@ -93,6 +95,11 @@ export const useStore = create<State>((set, get) => ({
   automations: [],
   externalAutomations: null,
   browser: null,
+  browserPanel: localStorage.getItem('agentDesk.browserPanel') === '1',
+  setBrowserPanel: (open) => {
+    localStorage.setItem('agentDesk.browserPanel', open ? '1' : '0')
+    set({ browserPanel: open })
+  },
   browserFrame: null,
   importCandidates: null,
   importErrors: [],
@@ -168,7 +175,7 @@ export const useStore = create<State>((set, get) => ({
         set({ browser: msg.status })
         break
       case 'browser.opened':
-        set({ tab: 'browser' })
+        get().setBrowserPanel(true)
         break
       case 'browser.frame':
         set({ browserFrame: { pageId: msg.pageId, data: msg.data, meta: msg.meta } })

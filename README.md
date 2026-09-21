@@ -181,8 +181,9 @@ Unter dem Eingabefeld „Browser“ einschalten: Agent Desk startet ein eigenes,
 (Google Chrome, Chromium, Brave oder Edge; Profil unter `~/.agent-desk/browser-profile`, Logins
 bleiben über Sessions und Agenten hinweg erhalten) und gibt es dem Agenten als MCP-Server
 `agent_desk_browser` (Playwright MCP über den CDP-Endpunkt). Claude bekommt den Server pro Session,
-Codex global in `~/.codex/config.toml`. Der Tab „Browser“ zeigt den Live-Screencast desselben
-Chrome; Klicks, Tastatur, Scrollen, URL-Leiste und Tabs funktionieren dort, auch vom Handy aus.
+Codex global in `~/.codex/config.toml`. Das Globus-Symbol im Session-Header öffnet rechts ein
+Panel (breite per Ziehen einstellbar, auf dem Handy bildschirmfüllend) mit dem Live-Screencast
+desselben Chrome; Klicks, Tastatur, Scrollen, URL-Leiste und Tabs funktionieren dort.
 `AGENT_DESK_BROWSER_BIN` erzwingt einen Browser-Pfad; das Fenster-Symbol in der Browser-Leiste
 schaltet auf ein zusätzliches sichtbares Chrome-Fenster um (`browserWindowed` in der config.json).
 

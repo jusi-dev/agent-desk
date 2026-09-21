@@ -1094,6 +1094,9 @@ export class CoreServer {
       this.notify(sessionId, 'error', `${s.title}: Fehler`, (e as Error).message.slice(0, 140))
     } finally {
       this.running.delete(sessionId)
+      // Run the next queued message, if any.
+      const next = this.queues.get(sessionId)?.shift()
+      if (next) void this.prompt(sessionId, next.text, next.blockId, next.attachments).catch((e) => console.error('queued prompt failed', e))
     }
   }
 

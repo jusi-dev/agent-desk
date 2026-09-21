@@ -13,6 +13,7 @@ import { PromptsDialog } from './components/PromptsDialog'
 import { McpDialog } from './components/McpDialog'
 import { AutomationsDialog } from './components/AutomationsDialog'
 import { CompareDialog } from './components/CompareDialog'
+import { BrowserPanel } from './components/BrowserPanel'
 import { SearchDialog } from './components/SearchDialog'
 import { AppMark } from './components/icons'
 import { Plus } from 'lucide-react'
@@ -86,6 +87,7 @@ export function App() {
           </div>
         )}
       </main>
+      <BrowserPanel />
       {dialog === 'new' && <NewSessionDialog />}
       {dialog === 'remote' && <RemoteDialog />}
       {dialog === 'import' && <ImportDialog />}
