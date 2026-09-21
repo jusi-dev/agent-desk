@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Archive, ArchiveRestore, Columns2, FolderOpen, Globe, GitBranch, GitFork, Menu, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { Archive, ArchiveRestore, Columns2, FolderOpen, Globe, TerminalSquare, GitBranch, GitFork, Menu, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import type { Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
 import { ChatView } from './ChatView'
@@ -11,7 +12,7 @@ import { ProviderBadge } from './icons'
 import { ForkDialog } from './ForkDialog'
 
 export function SessionView({ session }: { session: Session }) {
-  const { tab, setTab, client, setSidebar, sidebarOpen, browserPanel, setBrowserPanel } = useStore()
+  const { tab, setTab, client, setSidebar, sidebarOpen, sidePanel, setSidePanel, terminalSlot } = useStore()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(session.title)
@@ -56,7 +57,10 @@ export function SessionView({ session }: { session: Session }) {
             )}
           </span>
           <span className={`status ${session.status}`}>{statusLabel(session.status)}</span>
-          <button className={`icon ${browserPanel ? 'on' : ''}`} title={browserPanel ? 'Browser-Panel schliessen' : 'Browser-Panel öffnen'} onClick={() => setBrowserPanel(!browserPanel)}>
+          <button className={`icon ${sidePanel === 'terminal' ? 'on' : ''}`} title="Terminal rechts öffnen" onClick={() => setSidePanel(sidePanel === 'terminal' ? null : 'terminal')}>
+            <TerminalSquare size={17} />
+          </button>
+          <button className={`icon ${sidePanel === 'browser' ? 'on' : ''}`} title="Browser rechts öffnen" onClick={() => setSidePanel(sidePanel === 'browser' ? null : 'browser')}>
             <Globe size={17} />
           </button>
           <div className="head-menu-wrap">
@@ -144,7 +148,9 @@ export function SessionView({ session }: { session: Session }) {
         {tab === 'diff' && <DiffView session={session} />}
         {tab === 'tasks' && <TasksPanel session={session} />}
         {tab === 'github' && <GitHubPanel session={session} />}
-        <TerminalView session={session} visible={tab === 'terminal'} />
+        {sidePanel === 'terminal' && terminalSlot
+          ? createPortal(<TerminalView session={session} visible={true} />, terminalSlot)
+          : <TerminalView session={session} visible={tab === 'terminal'} />}
       </div>
       {fork && <ForkDialog session={session} onClose={() => setFork(false)} />}
     </div>

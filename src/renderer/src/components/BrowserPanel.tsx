@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { Globe, Terminal as TerminalIcon, X } from 'lucide-react'
 import { useStore } from '../lib/store'
 import { BrowserView } from './BrowserView'
 
-/** Right-hand panel like Claude Desktop's browser pane: resizable on desktop, full-screen overlay on phones. */
+/** Right-hand panel (browser or terminal): resizable on desktop, full-screen overlay on phones. */
 export function BrowserPanel() {
-  const { browserPanel, setBrowserPanel } = useStore()
+  const { sidePanel, setSidePanel, setTerminalSlot, activeId } = useStore()
   const [width, setWidth] = useState<number>(() => Number(localStorage.getItem('agentDesk.browserPanelW')) || 560)
   const drag = useRef<{ startX: number; startW: number } | null>(null)
 
@@ -28,7 +28,11 @@ export function BrowserPanel() {
     }
   }, [width])
 
-  if (!browserPanel) return null
+  useEffect(() => {
+    if (sidePanel !== 'terminal') setTerminalSlot(null)
+  }, [sidePanel, setTerminalSlot])
+
+  if (!sidePanel) return null
   return (
     <aside className="browser-panel" style={{ width }}>
       <div
@@ -39,13 +43,21 @@ export function BrowserPanel() {
         }}
       />
       <div className="panel-head">
-        <strong>Browser</strong>
+        <div className="seg small-seg">
+          <button className={sidePanel === 'browser' ? 'active' : ''} onClick={() => setSidePanel('browser')} title="Browser">
+            <Globe size={13} /> Browser
+          </button>
+          <button className={sidePanel === 'terminal' ? 'active' : ''} onClick={() => setSidePanel('terminal')} title="Terminal" disabled={!activeId}>
+            <TerminalIcon size={13} /> Terminal
+          </button>
+        </div>
         <span className="grow" />
-        <button className="icon tiny" title="Panel schliessen" onClick={() => setBrowserPanel(false)}>
+        <button className="icon tiny" title="Panel schliessen" onClick={() => setSidePanel(null)}>
           <X size={15} />
         </button>
       </div>
-      <BrowserView visible={true} />
+      {sidePanel === 'browser' && <BrowserView visible={true} />}
+      {sidePanel === 'terminal' && <div className="panel-terminal" ref={setTerminalSlot} />}
     </aside>
   )
 }

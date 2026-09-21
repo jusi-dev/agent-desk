@@ -1,9 +1,43 @@
-import { memo, useState, type ReactNode } from 'react'
-import { Bot, Check, ChevronDown, ChevronRight, FileText, Globe, HelpCircle, ListChecks, Paperclip, Pencil, RotateCcw, Search, ShieldAlert, Square, Terminal, Wrench, X } from 'lucide-react'
+import { memo, useRef, useState, type ReactNode } from 'react'
+import { Bot, Check, ChevronDown, ChevronRight, Copy, FileText, Globe, HelpCircle, ListChecks, Paperclip, Pencil, RotateCcw, Search, ShieldAlert, Square, Terminal, Wrench, X } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Block } from '@shared/protocol'
 import { useStore } from '../lib/store'
+
+/** Fenced code block with copy and "send to terminal" actions. */
+function CodePre(props: React.ComponentPropsWithoutRef<'pre'>) {
+  const ref = useRef<HTMLPreElement>(null)
+  const [copied, setCopied] = useState(false)
+  const text = () => (ref.current?.textContent ?? '').replace(/\n$/, '')
+  const copy = () => {
+    void navigator.clipboard.writeText(text()).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1200)
+    })
+  }
+  const toTerminal = () => {
+    const st = useStore.getState()
+    const sessionId = st.activeId
+    if (!sessionId) return
+    st.setSidePanel('terminal')
+    // The terminal opens its PTY when it becomes visible; give it a moment before typing.
+    setTimeout(() => useStore.getState().client?.send({ t: 'term.input', sessionId, data: text() }), 500)
+  }
+  return (
+    <div className="codeblock">
+      <div className="code-actions">
+        <button className="code-btn" onClick={copy} title="Kopieren">
+          {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? 'Kopiert' : 'Kopieren'}
+        </button>
+        <button className="code-btn" onClick={toTerminal} title="In das Terminal der Session einfügen (ohne Enter)">
+          <Terminal size={12} /> Ins Terminal
+        </button>
+      </div>
+      <pre ref={ref} {...props} />
+    </div>
+  )
+}
 
 /** Normal click → agent browser tab; Cmd/Ctrl/middle click → system browser. */
 export function onLinkClick(e: React.MouseEvent): void {
@@ -25,7 +59,9 @@ export const BlockView = memo(function BlockView({ block, sessionId }: { block: 
       return (
         <div className="msg assistant">
           <div className="md" onClickCapture={onLinkClick} onAuxClickCapture={onLinkClick}>
-            <Markdown remarkPlugins={[remarkGfm]}>{block.text}</Markdown>
+            <Markdown remarkPlugins={[remarkGfm]} components={{ pre: CodePre }}>
+              {block.text}
+            </Markdown>
             {block.streaming && <span className="cursor" />}
           </div>
         </div>

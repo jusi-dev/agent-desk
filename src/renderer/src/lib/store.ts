@@ -25,8 +25,12 @@ interface State {
   automations: Automation[]
   externalAutomations: ExternalAutomationInfo[] | null
   browser: BrowserStatus | null
-  browserPanel: boolean
-  setBrowserPanel(open: boolean): void
+  /** Right-hand panel content. */
+  sidePanel: 'browser' | 'terminal' | null
+  setSidePanel(p: 'browser' | 'terminal' | null): void
+  /** DOM slot inside the side panel the terminal is portaled into. */
+  terminalSlot: HTMLElement | null
+  setTerminalSlot(el: HTMLElement | null): void
   browserFrame: { pageId: string; data: string; meta: Record<string, number> } | null
   importCandidates: ImportCandidate[] | null
   importErrors: string[]
@@ -95,11 +99,13 @@ export const useStore = create<State>((set, get) => ({
   automations: [],
   externalAutomations: null,
   browser: null,
-  browserPanel: localStorage.getItem('agentDesk.browserPanel') === '1' || new URLSearchParams(location.search).get('panel') === 'browser',
-  setBrowserPanel: (open) => {
-    localStorage.setItem('agentDesk.browserPanel', open ? '1' : '0')
-    set({ browserPanel: open })
+  sidePanel: (localStorage.getItem('agentDesk.sidePanel') as 'browser' | 'terminal' | null) || (new URLSearchParams(location.search).get('panel') === 'browser' ? 'browser' : null),
+  setSidePanel: (p) => {
+    localStorage.setItem('agentDesk.sidePanel', p ?? '')
+    set({ sidePanel: p })
   },
+  terminalSlot: null,
+  setTerminalSlot: (terminalSlot) => set({ terminalSlot }),
   browserFrame: null,
   importCandidates: null,
   importErrors: [],
@@ -175,7 +181,7 @@ export const useStore = create<State>((set, get) => ({
         set({ browser: msg.status })
         break
       case 'browser.opened':
-        get().setBrowserPanel(true)
+        get().setSidePanel('browser')
         break
       case 'browser.frame':
         set({ browserFrame: { pageId: msg.pageId, data: msg.data, meta: msg.meta } })
