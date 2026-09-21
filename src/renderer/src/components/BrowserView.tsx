@@ -81,7 +81,7 @@ export function BrowserView({ visible }: { visible: boolean }) {
   }
 
   return (
-    <div className="browser" ref={wrap} tabIndex={0} onKeyDown={onKey}>
+    <div className="webpane" ref={wrap} tabIndex={0} onKeyDown={onKey}>
       <div className="browser-bar">
         <button className="icon tiny" onClick={() => send({ kind: 'back' })} title="Zurück">
           <ArrowLeft size={14} />

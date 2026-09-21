@@ -95,7 +95,7 @@ export const useStore = create<State>((set, get) => ({
   automations: [],
   externalAutomations: null,
   browser: null,
-  browserPanel: localStorage.getItem('agentDesk.browserPanel') === '1',
+  browserPanel: localStorage.getItem('agentDesk.browserPanel') === '1' || new URLSearchParams(location.search).get('panel') === 'browser',
   setBrowserPanel: (open) => {
     localStorage.setItem('agentDesk.browserPanel', open ? '1' : '0')
     set({ browserPanel: open })

@@ -46,7 +46,11 @@ function createWindow(): void {
   })
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (devUrl) void win.loadURL(devUrl)
-  else void win.loadURL(`http://127.0.0.1:${loadConfig().port}/`)
+  else void win.loadURL(`http://127.0.0.1:${loadConfig().port}/${process.env.AGENT_DESK_DEBUG_PANEL ? '?panel=browser' : ''}`)
+  if (process.env.AGENT_DESK_DEBUG_PANEL) {
+    // Debug aid: dump a screenshot a few seconds after start.
+    setTimeout(() => void win?.capturePage().then((img) => require('node:fs').writeFileSync(process.env.AGENT_DESK_DEBUG_PANEL!, img.toPNG())), 6000)
+  }
   win.on('closed', () => (win = null))
 }
 
@@ -65,7 +69,10 @@ app.whenReady().then(async () => {
 
   const rendererDir = join(import.meta.dirname, '../renderer')
   const pane = new ElectronBrowserPane(() => win, BROWSER_DEBUG_PORT)
-  ipcMain.on('browser-bounds', (_e, b: { x: number; y: number; width: number; height: number } | null) => pane.setBounds(b))
+  ipcMain.on('browser-bounds', (_e, b: { x: number; y: number; width: number; height: number } | null) => {
+    if (process.env.AGENT_DESK_CDP_DEBUG) console.log('[pane] bounds', JSON.stringify(b), 'window', JSON.stringify(win?.getContentSize()))
+    pane.setBounds(b)
+  })
   core = new CoreServer(existsSync(join(rendererDir, 'index.html')) ? rendererDir : null, app.getVersion(), pane)
   core.onOpenExternal = (url) => void shell.openExternal(url)
   core.onNotify = ({ title, body, sessionId }) => {
