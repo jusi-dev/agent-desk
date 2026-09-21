@@ -33,4 +33,12 @@ export interface AgentProvider {
   shutdown(): Promise<void>
 }
 
+/** Thrown by a provider when the stored conversation cannot be resumed; the server starts over with a transcript handoff. */
+export class ResumeFailedError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ResumeFailedError'
+  }
+}
+
 export const newId = (): string => Math.random().toString(36).slice(2, 10) + Date.now().toString(36)

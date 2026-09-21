@@ -24,7 +24,7 @@ import { SessionStore } from './sessions'
 import { TerminalManager } from './terminal'
 import { collectDiff, createWorktree, isGitRepo, removeWorktree } from './git/worktree'
 import type { AgentProvider, SessionSink } from './providers/types'
-import { newId } from './providers/types'
+import { ResumeFailedError, newId } from './providers/types'
 import { ClaudeProvider } from './providers/claude'
 import { CodexProvider } from './providers/codex'
 import { loadClaudeSession, scanClaudeSessions } from './import/claude'
@@ -807,7 +807,17 @@ export class CoreServer {
         providerText = `${s.pendingContext}\n\n---\n\nNeue Anweisung des Benutzers:\n${text}`
         this.patchSession(sessionId, { pendingContext: undefined })
       }
-      await this.providers[s.provider].prompt(this.store.get(sessionId)!, providerText, sink, attachments)
+      try {
+        await this.providers[s.provider].prompt(this.store.get(sessionId)!, providerText, sink, attachments)
+      } catch (e) {
+        if (!(e instanceof ResumeFailedError) || !this.store.get(sessionId)?.providerSessionId) throw e
+        // The stored conversation is unusable (e.g. its original folder is gone). Start over with the transcript as context.
+        const blocks = this.store.getBlocks(sessionId).filter((b) => !(b.kind === 'result' && !b.ok) && b.kind !== 'system')
+        this.patchSession(sessionId, { providerSessionId: undefined, resumeAt: undefined, providerCheckpoint: undefined, pendingFork: undefined, pendingContext: undefined })
+        sink.upsert({ kind: 'system', id: newId(), ts: Date.now(), level: 'warn', text: `Die gespeicherte Unterhaltung konnte nicht fortgesetzt werden (${e.message.split('\n')[0].slice(0, 160)}). Neue Unterhaltung mit dem bisherigen Verlauf als Kontext.` })
+        const handoff = `${transcriptForHandoff(blocks.slice(0, -1))}\n\n---\n\nNeue Anweisung des Benutzers:\n${text}`
+        await this.providers[s.provider].prompt(this.store.get(sessionId)!, handoff, sink, attachments)
+      }
       this.patchSession(sessionId, { status: 'idle' })
       const last = [...this.store.getBlocks(sessionId)].reverse().find((b) => b.kind === 'assistant' || b.kind === 'result')
       const body = last?.kind === 'assistant' ? last.text.replace(/\s+/g, ' ').slice(0, 140) : last?.kind === 'result' && !last.ok ? `Fehler: ${last.text ?? ''}` : 'Fertig'

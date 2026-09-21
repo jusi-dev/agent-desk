@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { Attachment, Block, ModelOption, ProviderStatus, ProviderUsage, Session, SlashCommandInfo, TaskInfo, UsageWindow } from '@shared/protocol'
-import { type AgentProvider, type SessionSink, newId } from './types'
+import { type AgentProvider, type SessionSink, ResumeFailedError, newId } from './types'
 import { findBin } from '../env'
 
 const exec = promisify(execFile)
@@ -129,7 +129,11 @@ interface Live {
   taskInfo: Map<string, TaskInfo>
   lastAssistantUuid?: string
   pumping: Promise<void>
+  /** Set when Claude Code could not resume the stored session (missing original cwd, unknown id, crash on launch). */
+  resumeFailed?: string
 }
+
+const RESUME_FAILURE = /does not exist|No conversation found|session_crash|failed to launch|not found with session/i
 
 export class ClaudeProvider implements AgentProvider {
   readonly id = 'claude' as const
@@ -474,12 +478,14 @@ export class ClaudeProvider implements AgentProvider {
               const used = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
               sink().patch({ context: { used, window: mu?.contextWindow ?? 200000, updatedAt: Date.now() } })
             }
+            const errText = msg.subtype === 'success' ? '' : msg.errors?.join('\n') || msg.subtype
+            if (msg.is_error && RESUME_FAILURE.test(errText)) live.resumeFailed = errText
             sink().upsert({
               kind: 'result',
               id: newId(),
               ts: Date.now(),
               ok: !msg.is_error,
-              text: msg.subtype === 'success' ? undefined : msg.errors?.join('\n') || msg.subtype,
+              text: msg.subtype === 'success' ? undefined : errText,
               durationMs: msg.duration_ms,
               costUsd: msg.total_cost_usd,
               inputTokens: usage?.input_tokens,
@@ -496,7 +502,9 @@ export class ClaudeProvider implements AgentProvider {
         }
       }
     } catch (e) {
-      if (!live.abort.signal.aborted) sink().upsert({ kind: 'system', id: newId(), ts: Date.now(), level: 'error', text: `Claude-Fehler: ${(e as Error).message}` })
+      const msg = (e as Error).message
+      if (RESUME_FAILURE.test(msg)) live.resumeFailed = msg
+      else if (!live.abort.signal.aborted) sink().upsert({ kind: 'system', id: newId(), ts: Date.now(), level: 'error', text: `Claude-Fehler: ${msg}` })
     } finally {
       this.finishStreaming(live)
       live.turnActive = false
@@ -532,6 +540,11 @@ export class ClaudeProvider implements AgentProvider {
     }
     live.inbox.push({ type: 'user', message: { role: 'user', content: parts.length === 1 && parts[0].type === 'text' ? parts[0].text : parts }, parent_tool_use_id: null })
     await done
+    if (live.resumeFailed) {
+      const reason = live.resumeFailed
+      this.dispose(session.id)
+      throw new ResumeFailedError(reason)
+    }
   }
 
   /** Slash commands and skills as Claude Code reports them for this project. */
