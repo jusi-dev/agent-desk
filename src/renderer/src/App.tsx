@@ -13,7 +13,7 @@ import { AppMark } from './components/icons'
 import { Plus } from 'lucide-react'
 
 export function App() {
-  const { client, connection, activeId, sessions, dialog, lastError, clearError, sidebarOpen, setSidebar } = useStore()
+  const { client, connection, activeId, sessions, dialog, lastError, clearError, sidebarOpen, setSidebar, isDesktop } = useStore()
 
   useEffect(() => {
     let c: Client | null = null
@@ -56,7 +56,7 @@ export function App() {
   const active = sessions.find((s) => s.id === activeId) ?? null
 
   return (
-    <div className={`app ${sidebarOpen ? 'sidebar-open' : ''}`}>
+    <div className={`app ${sidebarOpen ? 'sidebar-open' : ''} ${isDesktop ? 'desktop' : ''}`}>
       <Sidebar />
       {sidebarOpen && window.innerWidth <= 800 && <div className="backdrop" onClick={() => setSidebar(false)} />}
       <main className="main">

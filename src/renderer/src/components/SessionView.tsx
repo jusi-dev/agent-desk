@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Archive, ArchiveRestore, GitBranch, GitFork, Menu, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, FolderOpen, GitBranch, GitFork, Menu, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import type { Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
 import { ChatView } from './ChatView'
@@ -17,6 +17,12 @@ export function SessionView({ session }: { session: Session }) {
   const [title, setTitle] = useState(session.title)
   const [menu, setMenu] = useState(false)
   const [fork, setFork] = useState(false)
+  const [cwdEdit, setCwdEdit] = useState<string | null>(null)
+  const isDesktop = useStore((s) => s.isDesktop)
+  const commitCwd = () => {
+    if (cwdEdit && cwdEdit.trim() && cwdEdit.trim() !== session.cwd) client?.send({ t: 'session.setCwd', id: session.id, cwd: cwdEdit.trim() })
+    setCwdEdit(null)
+  }
 
   useEffect(() => setTitle(session.title), [session.title])
 
@@ -40,7 +46,7 @@ export function SessionView({ session }: { session: Session }) {
               {session.title}
             </h1>
           )}
-          <span className="dim path" title={session.cwd}>
+          <span className="dim path clickable" title={`${session.cwd} (klicken zum Ändern)`} onClick={() => setCwdEdit(session.cwd)}>
             {session.worktree ? (
               <>
                 <GitBranch size={12} /> {session.worktree.branch}
@@ -58,6 +64,9 @@ export function SessionView({ session }: { session: Session }) {
               <div className="menu right" onClick={(e) => e.stopPropagation()}>
                 <button onClick={() => (setEditing(true), setMenu(false))}>
                   <Pencil size={13} /> Umbenennen
+                </button>
+                <button onClick={() => (setCwdEdit(session.cwd), setMenu(false))}>
+                  <FolderOpen size={13} /> Arbeitsverzeichnis…
                 </button>
                 <button onClick={() => (setFork(true), setMenu(false))}>
                   <GitFork size={13} /> Forken…
@@ -84,6 +93,28 @@ export function SessionView({ session }: { session: Session }) {
           {session.forkOf && <span className="dim small">Fork</span>}
         </div>
       </header>
+      {cwdEdit !== null && (
+        <div className="confirm cwd-edit">
+          <FolderOpen size={14} />
+          <input className="input grow" value={cwdEdit} autoFocus onChange={(e) => setCwdEdit(e.target.value)} onKeyDown={(e) => (e.key === 'Enter' ? commitCwd() : e.key === 'Escape' ? setCwdEdit(null) : null)} placeholder="/Pfad/zum/Ordner" />
+          {isDesktop && (
+            <button
+              onClick={async () => {
+                const p = await window.agentDesk?.pickFolder()
+                if (p) setCwdEdit(p)
+              }}
+            >
+              Wählen…
+            </button>
+          )}
+          <button className="primary" onClick={commitCwd}>
+            Übernehmen
+          </button>
+          <button className="ghost" onClick={() => setCwdEdit(null)}>
+            Abbrechen
+          </button>
+        </div>
+      )}
       {confirmDelete && (
         <div className="confirm">
           <span>Session „{session.title}“ löschen?</span>

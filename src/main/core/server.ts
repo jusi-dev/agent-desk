@@ -322,6 +322,26 @@ export class CoreServer {
         if (s) this.patchSession(s.id, { title: msg.title })
         return
       }
+      case 'session.setCwd': {
+        const s = this.store.get(msg.id)
+        if (!s) return
+        const cwd = resolve(msg.cwd.startsWith('~') ? join(homedir(), msg.cwd.slice(1)) : msg.cwd)
+        if (!existsSync(cwd) || !statSync(cwd).isDirectory()) {
+          this.send(ws, { t: 'error', message: `Ordner nicht gefunden: ${cwd}` })
+          return
+        }
+        if (this.running.has(s.id)) {
+          this.send(ws, { t: 'error', message: 'Arbeitsverzeichnis kann nur gewechselt werden, wenn die Session nicht arbeitet.' })
+          return
+        }
+        // Worktree sessions keep their repo; plain sessions follow the folder.
+        this.patchSession(s.id, { cwd, projectPath: s.worktree ? s.projectPath : cwd })
+        this.terms.kill(s.id)
+        this.providers[s.provider].dispose(s.id)
+        rememberProject(s.worktree ? s.projectPath : cwd)
+        this.upsertBlock(s.id, { kind: 'system', id: newId(), ts: Date.now(), level: 'info', text: `Arbeitsverzeichnis gewechselt zu ${cwd}` })
+        return
+      }
       case 'prompt': {
         const attachments = this.saveAttachments(msg.sessionId, msg.attachments ?? [])
         await this.prompt(msg.sessionId, msg.text, undefined, attachments)

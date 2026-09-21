@@ -315,6 +315,7 @@ export type ClientMessage =
   | { t: 'session.delete'; id: string; removeWorktree: boolean }
   | { t: 'session.open'; id: string }
   | { t: 'session.rename'; id: string; title: string }
+  | { t: 'session.setCwd'; id: string; cwd: string }
   | { t: 'session.settings'; id: string; model?: string | null; effort?: string | null; permissionMode?: string | null }
   | { t: 'session.fork'; req: string; input: ForkSessionInput }
   | { t: 'session.rewind'; sessionId: string; blockId: string; restoreFiles: boolean }

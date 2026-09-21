@@ -512,3 +512,10 @@ body.dragging [data-drop] { pointer-events: auto; }
 .checks.pending { color: var(--warn); }
 .sys.info { color: var(--fg-2); }
 .sys a { color: var(--accent); }
+
+/* keep the sidebar toggle clear of the macOS traffic lights when the sidebar is collapsed */
+.app.desktop:not(.sidebar-open) .session-head .head-row:first-child { padding-left: 74px; }
+.app.desktop:not(.sidebar-open) .main .empty { padding-top: 40px; }
+.cwd-edit { background: var(--bg-2); }
+.path.clickable { cursor: pointer; }
+.path.clickable:hover { color: var(--fg); }
