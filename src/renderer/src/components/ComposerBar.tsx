@@ -126,7 +126,9 @@ export function ComposerBar({ session }: { session: Session }) {
       {pct !== null && ctx && (
         <span className={`ctx ${pct >= 90 ? 'rejected' : pct >= 70 ? 'warning' : ''}`} title={`${ctx.used.toLocaleString('de-CH')} von ${ctx.window.toLocaleString('de-CH')} Tokens im Kontext`}>
           <span className="ring" style={{ background: `conic-gradient(currentColor ${pct * 3.6}deg, var(--bg-4) 0)` }} />
-          <span className="ctx-text">{pct}% Kontext</span>
+          <span className="ctx-text">
+            {pct}% · {Math.round(ctx.used / 1000)}k / {Math.round(ctx.window / 1000)}k
+          </span>
         </span>
       )}
     </div>

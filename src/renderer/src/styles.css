@@ -604,3 +604,4 @@ body.resizing iframe, body.resizing img { pointer-events: none; }
 .code-btn { background: var(--bg); border: 1px solid var(--line-strong); padding: 2px 7px; font-size: 11px; border-radius: 6px; color: var(--fg-2); gap: 4px; }
 .code-btn:hover { background: var(--bg-3); color: var(--fg); }
 @media (max-width: 800px) { .code-actions { opacity: 1; } }
+.ctx { cursor: help; }

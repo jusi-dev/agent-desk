@@ -476,11 +476,14 @@ export class ClaudeProvider implements AgentProvider {
           case 'result': {
             this.finishStreaming(live)
             const usage = msg.usage
-            const mu = Object.values(msg.modelUsage ?? {})[0]
-            if (usage) {
-              const used = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
-              sink().patch({ context: { used, window: mu?.contextWindow ?? 200000, updatedAt: Date.now() } })
-            }
+            // result.usage sums every API call of the turn, so ask the CLI for the real context size instead.
+            void live.q
+              .getContextUsage({ detail: 'summary' })
+              .then((c) => sink().patch({ context: { used: c.totalTokens, window: c.maxTokens, updatedAt: Date.now() } }))
+              .catch(() => {
+                const mu = Object.values(msg.modelUsage ?? {})[0]
+                if (usage) sink().patch({ context: { used: (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0), window: mu?.contextWindow ?? 200000, updatedAt: Date.now() } })
+              })
             const errText = msg.subtype === 'success' ? '' : msg.errors?.join('\n') || msg.subtype
             if (msg.is_error && RESUME_FAILURE.test(errText)) live.resumeFailed = errText
             sink().upsert({
