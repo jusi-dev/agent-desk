@@ -100,7 +100,14 @@ export function ComposerBar({ session }: { session: Session }) {
       </div>
       {session.provider === 'claude' && (
         <div className="cb-item">
-          <button className="cb-btn" onClick={() => setOpen(open === 'account' ? null : 'account')} title="Claude-Konto dieser Session">
+          <button
+            className="cb-btn"
+            onClick={() => {
+              if (open !== 'account') client?.send({ t: 'accounts.list' })
+              setOpen(open === 'account' ? null : 'account')
+            }}
+            title="Claude-Konto dieser Session"
+          >
             <UserRound size={13} />
             <span>{account?.label ?? 'Standard'}</span>
             <ChevronDown size={12} />

@@ -12,7 +12,12 @@ export function AccountsDialog() {
     client?.send({ t: 'accounts.list' })
     client?.send({ t: 'usage.get' })
   }
-  useEffect(refresh, [client])
+  // Login runs in the terminal; poll so the state flips to "angemeldet" without a manual refresh.
+  useEffect(() => {
+    refresh()
+    const id = setInterval(() => client?.send({ t: 'accounts.list' }), 4000)
+    return () => clearInterval(id)
+  }, [client])
   return (
     <div className="modal-backdrop" onClick={() => setDialog('none')}>
       <div className="modal wide" onClick={(e) => e.stopPropagation()}>
