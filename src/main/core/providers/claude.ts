@@ -132,15 +132,43 @@ export class ClaudeProvider implements AgentProvider {
     return findBin('claude', process.env.AGENT_DESK_CLAUDE_BIN) ?? undefined
   }
 
-  async models(): Promise<ModelOption[]> {
+  private modelCache: { at: number; list: ModelOption[] } | null = null
+
+  /** Models as Claude Code itself offers them right now (same list as its /model picker). */
+  async models(force = false): Promise<ModelOption[]> {
+    if (!force && this.modelCache && Date.now() - this.modelCache.at < 10 * 60_000) return this.modelCache.list
     const efforts = ['low', 'medium', 'high', 'xhigh', 'max']
-    return [
-      { id: '', label: 'Standard (Claude Code Einstellung)', efforts, isDefault: true },
-      { id: 'claude-fable-5-1', label: 'Fable 5.1', description: 'Stärkstes Modell', efforts, defaultEffort: 'high' },
-      { id: 'opus', label: 'Opus 5', description: 'Komplexe Aufgaben', efforts, defaultEffort: 'high' },
-      { id: 'sonnet', label: 'Sonnet 5', description: 'Schnell und ausgewogen', efforts, defaultEffort: 'medium' },
-      { id: 'haiku', label: 'Haiku 4.5', description: 'Sehr schnell, einfache Aufgaben', efforts, defaultEffort: 'low' }
-    ]
+    // Reuse a running session process when there is one; otherwise start a throwaway one.
+    let q: Query | undefined = [...this.live.values()][0]?.q
+    let temp: { inbox: Inbox; abort: AbortController } | null = null
+    if (!q) {
+      const inbox = new Inbox()
+      const abort = new AbortController()
+      q = query({ prompt: inbox, options: { cwd: homedir(), pathToClaudeCodeExecutable: this.executable(), abortController: abort, env: { ...envForAccount(undefined) } } })
+      temp = { inbox, abort }
+    }
+    try {
+      const raw = await Promise.race([q.supportedModels(), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 20000))])
+      const list: ModelOption[] = raw.map((m) => ({
+        id: m.value === 'default' ? '' : m.value,
+        label: m.value === 'default' ? `Standard (${m.displayName.replace(/\s*\(recommended\)/i, '')} → ${m.resolvedModel ?? ''})` : m.displayName,
+        description: m.value === 'default' ? undefined : m.resolvedModel && m.resolvedModel !== m.value ? m.resolvedModel : undefined,
+        efforts,
+        isDefault: m.value === 'default'
+      }))
+      if (!list.some((m) => m.isDefault)) list.unshift({ id: '', label: 'Standard (Claude Code Einstellung)', efforts, isDefault: true })
+      this.modelCache = { at: Date.now(), list }
+      return list
+    } catch (e) {
+      console.warn('[claude] supportedModels failed', (e as Error).message)
+      return this.modelCache?.list ?? [{ id: '', label: 'Standard (Claude Code Einstellung)', efforts, isDefault: true }]
+    } finally {
+      if (temp) {
+        temp.inbox.close()
+        q.close()
+        temp.abort.abort()
+      }
+    }
   }
 
   async usage(force = false, accountId = 'default'): Promise<ProviderUsage> {

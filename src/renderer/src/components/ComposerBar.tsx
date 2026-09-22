@@ -50,7 +50,13 @@ export function ComposerBar({ session }: { session: Session }) {
   return (
     <div className="composer-bar">
       <div className="cb-item">
-        <button className="cb-btn" onClick={() => setOpen(open === 'model' ? null : 'model')}>
+        <button
+          className="cb-btn"
+          onClick={() => {
+            if (open !== 'model') client?.send({ t: 'models.list', force: true })
+            setOpen(open === 'model' ? null : 'model')
+          }}
+        >
           <Sparkles size={13} />
           <span>{current?.label ?? session.model ?? 'Standard'}</span>
           {session.effort && <span className="cb-sub">· {EFFORT_LABEL[session.effort] ?? session.effort}</span>}

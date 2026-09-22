@@ -443,7 +443,7 @@ export type ClientMessage =
   | { t: 'session.fork'; req: string; input: ForkSessionInput }
   | { t: 'session.rewind'; sessionId: string; blockId: string; restoreFiles: boolean }
   | { t: 'session.archive'; id: string; archived: boolean }
-  | { t: 'models.list' }
+  | { t: 'models.list'; force?: boolean }
   | { t: 'prompt'; sessionId: string; text: string; attachments?: { name: string; mime: string; data: string }[] }
   | { t: 'commands.list'; sessionId: string }
   | { t: 'search'; query: string }

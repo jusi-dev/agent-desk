@@ -416,8 +416,8 @@ export class CoreServer {
       }
       case 'models.list': {
         const [claude, codex] = await Promise.all([
-          this.claude.models(),
-          this.codex.models().catch(() => [] as ModelOption[])
+          this.claude.models(msg.force).catch(() => [] as ModelOption[]),
+          this.codex.models(msg.force).catch(() => [] as ModelOption[])
         ])
         this.send(ws, { t: 'models', models: { claude, codex } })
         return

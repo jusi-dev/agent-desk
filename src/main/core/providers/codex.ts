@@ -557,6 +557,7 @@ export class CodexProvider implements AgentProvider {
   }
 
   private modelCache: ModelOption[] | null = null
+  private modelCacheAt = 0
   extraMcp?: (session: Session) => Promise<Record<string, McpSpec>>
 
   /** Codex has no per-thread MCP servers: register the browser globally in config.toml and reload. */
@@ -599,8 +600,9 @@ export class CodexProvider implements AgentProvider {
     return this.lastUsage!
   }
 
-  async models(): Promise<ModelOption[]> {
-    if (this.modelCache) return this.modelCache
+  async models(force = false): Promise<ModelOption[]> {
+    if (!force && this.modelCache && Date.now() - this.modelCacheAt < 10 * 60_000) return this.modelCache
+    this.modelCacheAt = Date.now()
     await this.ensureServer()
     const r: { data: Array<{ id: string; model: string; displayName: string; description: string; hidden: boolean; isDefault: boolean; supportedReasoningEfforts: { reasoningEffort: string }[]; defaultReasoningEffort: string }> } =
       await this.request('model/list', { limit: 100 })
