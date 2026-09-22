@@ -15,6 +15,7 @@ import { AutomationsDialog } from './components/AutomationsDialog'
 import { CompareDialog } from './components/CompareDialog'
 import { BrowserPanel } from './components/BrowserPanel'
 import { SearchDialog } from './components/SearchDialog'
+import { AccountsDialog } from './components/AccountsDialog'
 import { AppMark } from './components/icons'
 import { Plus } from 'lucide-react'
 
@@ -98,6 +99,7 @@ export function App() {
       {dialog === 'automations' && <AutomationsDialog />}
       {dialog === 'compare' && <CompareDialog />}
       {dialog === 'search' && <SearchDialog />}
+      {dialog === 'accounts' && <AccountsDialog />}
     </div>
   )
 }

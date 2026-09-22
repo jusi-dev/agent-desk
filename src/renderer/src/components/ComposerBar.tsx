@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BookMarked, ChevronDown, Globe, Shield, Sparkles } from 'lucide-react'
+import { BookMarked, ChevronDown, Globe, Shield, Sparkles, UserRound } from 'lucide-react'
 import { PERMISSION_MODES, type Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
 
@@ -25,8 +25,12 @@ function Popover({ open, onClose, children, align }: { open: boolean; onClose: (
 
 /** The row under the composer: model + effort slider, permission mode, context usage. */
 export function ComposerBar({ session }: { session: Session }) {
-  const { client, models } = useStore()
-  const [open, setOpen] = useState<'model' | 'perm' | null>(null)
+  const { client, models, accounts, accountUsage, setDialog } = useStore()
+  const [open, setOpen] = useState<'model' | 'perm' | 'account' | null>(null)
+  useEffect(() => {
+    if (session.provider === 'claude' && accounts.length === 0) client?.send({ t: 'accounts.list' })
+  }, [client, session.provider, accounts.length])
+  const account = accounts.find((a) => a.id === (session.accountId ?? 'default'))
   useEffect(() => {
     if (!models) client?.send({ t: 'models.list' })
   }, [client, models])
@@ -94,6 +98,41 @@ export function ComposerBar({ session }: { session: Session }) {
           )}
         </Popover>
       </div>
+      {session.provider === 'claude' && (
+        <div className="cb-item">
+          <button className="cb-btn" onClick={() => setOpen(open === 'account' ? null : 'account')} title="Claude-Konto dieser Session">
+            <UserRound size={13} />
+            <span>{account?.label ?? 'Standard'}</span>
+            <ChevronDown size={12} />
+          </button>
+          <Popover open={open === 'account'} onClose={() => setOpen(null)}>
+            <div className="pop-title">Konto</div>
+            <div className="pop-list">
+              {accounts.map((a) => {
+                const u = accountUsage[a.id]
+                const worst = u?.windows.reduce<number>((m, w) => Math.max(m, w.usedPercent), 0)
+                return (
+                  <button
+                    key={a.id}
+                    className={`pop-row ${a.id === (session.accountId ?? 'default') ? 'active' : ''}`}
+                    disabled={!a.loggedIn && !a.isDefault}
+                    onClick={() => (client?.send({ t: 'session.account', id: session.id, accountId: a.id }), setOpen(null))}
+                  >
+                    <span className="pop-main">
+                      {a.label} {a.subscription && <span className="chip">{a.subscription}</span>}
+                    </span>
+                    <span className="pop-desc">{a.loggedIn ? `${a.email ?? ''}${u ? ` · ${worst}% belegt` : ''}` : 'nicht angemeldet'}</span>
+                  </button>
+                )
+              })}
+            </div>
+            <div className="menu-sep" />
+            <button className="pop-row" onClick={() => (setDialog('accounts'), setOpen(null))}>
+              <span className="pop-main">Konten verwalten…</span>
+            </button>
+          </Popover>
+        </div>
+      )}
       <div className="cb-item">
         <button className={`cb-btn ${mode.danger ? 'danger' : ''}`} onClick={() => setOpen(open === 'perm' ? null : 'perm')}>
           <Shield size={13} />

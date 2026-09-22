@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { BROWSER_GUIDE, type Attachment, type Block, type ModelOption, type ProviderStatus, type ProviderUsage, type Session, type SlashCommandInfo, type TaskInfo, type UsageWindow, type McpServerEntry } from '@shared/protocol'
 import { type AgentProvider, type McpSpec, type SessionSink, ResumeFailedError, newId } from './types'
 import { findBin } from '../env'
+import { accountLabel, configDirFor, envForAccount, readOAuth } from '../accounts'
 
 const exec = promisify(execFile)
 
@@ -18,26 +19,9 @@ interface ClaudeOAuth {
 }
 
 /** Read-only access to the stored Claude Code login, used solely to query the user's own usage. */
-async function readClaudeOAuth(): Promise<ClaudeOAuth | null> {
-  if (process.env.CLAUDE_CODE_OAUTH_TOKEN) return { accessToken: process.env.CLAUDE_CODE_OAUTH_TOKEN }
-  let raw: string | null = null
-  const file = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), '.credentials.json')
-  if (existsSync(file)) raw = readFileSync(file, 'utf8')
-  else if (process.platform === 'darwin') {
-    try {
-      const { stdout } = await exec('security', ['find-generic-password', '-s', 'Claude Code-credentials', '-w'])
-      raw = stdout.trim()
-    } catch {
-      raw = null
-    }
-  }
-  if (!raw) return null
-  try {
-    const j = JSON.parse(raw) as { claudeAiOauth?: ClaudeOAuth }
-    return j.claudeAiOauth?.accessToken ? j.claudeAiOauth : null
-  } catch {
-    return null
-  }
+async function readClaudeOAuth(accountId?: string): Promise<ClaudeOAuth | null> {
+  if (process.env.CLAUDE_CODE_OAUTH_TOKEN && (!accountId || accountId === 'default')) return { accessToken: process.env.CLAUDE_CODE_OAUTH_TOKEN }
+  return readOAuth(configDirFor(accountId))
 }
 
 async function hasClaudeCredentials(): Promise<boolean> {
@@ -141,7 +125,7 @@ export class ClaudeProvider implements AgentProvider {
   extraMcp?: (session: Session) => Promise<Record<string, McpSpec>>
   private usageWindows = new Map<string, UsageWindow>()
   private usageUpdatedAt = 0
-  private usageCache: { at: number; usage: ProviderUsage } | null = null
+  private usageCache = new Map<string, { at: number; usage: ProviderUsage }>()
   onUsage: (u: ProviderUsage) => void = () => {}
 
   private executable(): string | undefined {
@@ -159,15 +143,19 @@ export class ClaudeProvider implements AgentProvider {
     ]
   }
 
-  async usage(force = false): Promise<ProviderUsage> {
-    if (!force && this.usageCache && Date.now() - this.usageCache.at < 60_000) return this.usageCache.usage
+  async usage(force = false, accountId = 'default'): Promise<ProviderUsage> {
+    const cached = this.usageCache.get(accountId)
+    if (!force && cached && Date.now() - cached.at < 60_000) return cached.usage
+    const label = accountLabel(accountId)
     const fallback = (note: string): ProviderUsage => ({
       provider: 'claude',
-      windows: [...this.usageWindows.values()],
+      accountId,
+      accountLabel: label,
+      windows: accountId === 'default' ? [...this.usageWindows.values()] : [],
       updatedAt: this.usageUpdatedAt || Date.now(),
-      note: this.usageWindows.size ? undefined : note
+      note: accountId === 'default' && this.usageWindows.size ? undefined : note
     })
-    const creds = await readClaudeOAuth()
+    const creds = await readClaudeOAuth(accountId)
     if (!creds) return fallback('Kein OAuth-Login gefunden. Nach dem ersten Prompt werden Rate-Limit-Events angezeigt.')
     if (creds.expiresAt && creds.expiresAt < Date.now()) return fallback('OAuth-Token abgelaufen; ein Prompt in Claude Code erneuert es.')
     try {
@@ -195,11 +183,13 @@ export class ClaudeProvider implements AgentProvider {
       }
       const usage: ProviderUsage = {
         provider: 'claude',
+        accountId,
+        accountLabel: label,
         plan: creds.subscriptionType ? `${creds.subscriptionType}${creds.rateLimitTier?.includes('20x') ? ' 20x' : creds.rateLimitTier?.includes('5x') ? ' 5x' : ''}` : undefined,
         windows,
         updatedAt: Date.now()
       }
-      this.usageCache = { at: Date.now(), usage }
+      this.usageCache.set(accountId, { at: Date.now(), usage })
       return usage
     } catch (e) {
       return fallback(`Usage-Abfrage fehlgeschlagen: ${(e as Error).message}`)
@@ -250,7 +240,7 @@ export class ClaudeProvider implements AgentProvider {
       effort: (session.effort as Options['effort']) || undefined,
       settingSources: ['user', 'project', 'local'],
       systemPrompt: { type: 'preset', preset: 'claude_code', append: Object.keys(extra).length ? BROWSER_GUIDE : undefined },
-      env: { ...process.env, CLAUDE_CODE_ENABLE_ASK_USER_QUESTION_TOOL: '1' },
+      env: { ...envForAccount(session.accountId), CLAUDE_CODE_ENABLE_ASK_USER_QUESTION_TOOL: '1' },
       mcpServers: Object.keys(extra).length ? Object.fromEntries(Object.entries(extra).map(([k, v]) => [k, { type: 'stdio' as const, command: v.command, args: v.args, env: v.env }])) : undefined,
       canUseTool: async (toolName, input, { signal }) => {
         if (signal.aborted) return { behavior: 'deny', message: 'interrupted' }

@@ -21,6 +21,8 @@ export interface Session {
   effort?: string
   /** Provider-specific permission mode id, see PERMISSION_MODES. */
   permissionMode?: string
+  /** Claude account (config dir) this session runs with; undefined = default ~/.claude. */
+  accountId?: string
   archived?: boolean
   /** Session this one was forked from. */
   forkOf?: string
@@ -248,8 +250,20 @@ export interface UsageWindow {
   status?: 'ok' | 'warning' | 'rejected'
 }
 
+export interface AccountInfo {
+  id: string
+  label: string
+  configDir: string
+  isDefault: boolean
+  loggedIn: boolean
+  email?: string
+  subscription?: string
+}
+
 export interface ProviderUsage {
   provider: Provider
+  accountId?: string
+  accountLabel?: string
   plan?: string
   windows: UsageWindow[]
   updatedAt: number
@@ -458,6 +472,11 @@ export type ClientMessage =
   | { t: 'usage.get' }
   | { t: 'tunnel.start'; kind: TunnelKind }
   | { t: 'tunnel.stop'; kind: TunnelKind }
+  | { t: 'accounts.list' }
+  | { t: 'accounts.add'; label: string }
+  | { t: 'accounts.remove'; id: string }
+  | { t: 'accounts.login'; id: string; sessionId: string }
+  | { t: 'session.account'; id: string; accountId: string | null }
 
 // ---- server -> client -------------------------------------------------------
 export type ServerMessage =
@@ -481,6 +500,8 @@ export type ServerMessage =
   | { t: 'providers.status'; statuses: ProviderStatus[] }
   | { t: 'models'; models: Record<Provider, ModelOption[]> }
   | { t: 'usage'; usage: ProviderUsage[] }
+  | { t: 'accounts'; accounts: AccountInfo[] }
+  | { t: 'accounts.loginStarted'; sessionId: string; accountId: string }
   | { t: 'session.rewound'; sessionId: string; text: string; error?: string }
   | { t: 'commands'; sessionId: string; commands: SlashCommandInfo[] }
   | { t: 'search.results'; query: string; results: SearchHit[] }

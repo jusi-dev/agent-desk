@@ -13,6 +13,8 @@ export interface AppConfig {
   /** Cloudflare named tunnel (Zero Trust dashboard token) and its public hostname. */
   cloudflareTunnelToken?: string
   cloudflareHostname?: string
+  /** Additional Claude logins, each with its own CLAUDE_CONFIG_DIR. */
+  accounts: { id: string; label: string; configDir: string }[]
   /** Electron remote-debugging port (loopback) the agent browser proxy connects to. */
   browserPort?: number
 }
@@ -40,7 +42,10 @@ export function loadConfig(): AppConfig {
     port: Number(process.env.AGENT_DESK_PORT) || cfg.port || DEFAULT_PORT,
     token: cfg.token ?? randomBytes(24).toString('base64url'),
     recentProjects: cfg.recentProjects ?? [],
-    listenAll: cfg.listenAll ?? true
+    listenAll: cfg.listenAll ?? true,
+    accounts: cfg.accounts ?? [],
+    cloudflareTunnelToken: cfg.cloudflareTunnelToken,
+    cloudflareHostname: cfg.cloudflareHostname
   }
   saveConfig(cached)
   return cached

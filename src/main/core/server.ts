@@ -41,6 +41,7 @@ import { scanCodexAutomations } from './import/automations'
 import { loadConfig as cfgLoad, saveConfig, readJson, writeJson } from './config'
 import { dropSnapshots, restoreSnapshot, takeSnapshot } from './git/snapshot'
 import { githubAction, githubInfo } from './github'
+import { addAccount, configDirFor, listAccounts, removeAccount } from './accounts'
 import { mkdirSync, writeFileSync as writeFileSyncFs } from 'node:fs'
 import { dataDir } from './config'
 
@@ -356,8 +357,60 @@ export class CoreServer {
       case 'tunnel.stop':
         await this.tunnels.stop(msg.kind)
         return
+      case 'accounts.list':
+        this.send(ws, { t: 'accounts', accounts: await listAccounts() })
+        return
+      case 'accounts.add':
+        addAccount(msg.label)
+        this.broadcast({ t: 'accounts', accounts: await listAccounts() })
+        return
+      case 'accounts.remove': {
+        removeAccount(msg.id)
+        for (const s of this.store.list()) if (s.accountId === msg.id) this.patchSession(s.id, { accountId: undefined })
+        this.broadcast({ t: 'accounts', accounts: await listAccounts() })
+        return
+      }
+      case 'accounts.login': {
+        // Runs the interactive login in the session's terminal so the browser flow works as in the CLI.
+        const s = this.store.get(msg.sessionId)
+        if (!s) return
+        const dir = configDirFor(msg.id)
+        const scrollback = this.terms.open(s.id, s.cwd, 100, 30)
+        if (scrollback) this.send(ws, { t: 'term.data', sessionId: s.id, data: scrollback })
+        const prefix = msg.id === 'default' ? '' : `CLAUDE_CONFIG_DIR=${JSON.stringify(dir)} `
+        setTimeout(() => this.terms.write(s.id, `${prefix}claude auth login\n`), 400)
+        this.send(ws, { t: 'accounts.loginStarted', sessionId: s.id, accountId: msg.id })
+        return
+      }
+      case 'session.account': {
+        const s = this.store.get(msg.id)
+        if (!s || s.provider !== 'claude') return
+        const next = msg.accountId && msg.accountId !== 'default' ? msg.accountId : undefined
+        if (next === s.accountId) return
+        if (this.running.has(s.id)) {
+          this.send(ws, { t: 'error', message: 'Konto wechseln erst, wenn die Session nicht beschäftigt ist.' })
+          return
+        }
+        this.providers.claude.dispose(s.id)
+        const blocks = this.store.getBlocks(s.id)
+        const hasHistory = blocks.some((b) => b.kind === 'user')
+        // The conversation lives in the old account's config dir: start fresh there and hand the transcript over.
+        this.patchSession(s.id, {
+          accountId: next,
+          providerSessionId: undefined,
+          resumeAt: undefined,
+          providerCheckpoint: undefined,
+          pendingFork: undefined,
+          pendingContext: hasHistory ? transcriptForHandoff(blocks) : undefined,
+          context: undefined
+        })
+        this.upsertBlock(s.id, { kind: 'system', id: newId(), ts: Date.now(), level: 'info', text: `Konto gewechselt zu „${(await listAccounts()).find((a) => a.id === (next ?? 'default'))?.label ?? 'Standard'}“.${hasHistory ? ' Der bisherige Verlauf wird beim nächsten Prompt als Kontext übergeben.' : ''}` })
+        return
+      }
       case 'usage.get': {
-        const usage = [await this.claude.usage(), await this.codex.usage().catch((e) => ({ provider: 'codex' as const, windows: [], updatedAt: Date.now(), note: (e as Error).message }))]
+        const accounts = await listAccounts()
+        const claudeUsage = await Promise.all(accounts.filter((a) => a.loggedIn || a.isDefault).map((a) => this.claude.usage(false, a.id)))
+        const usage = [...claudeUsage, await this.codex.usage().catch((e) => ({ provider: 'codex' as const, windows: [], updatedAt: Date.now(), note: (e as Error).message }))]
         this.send(ws, { t: 'usage', usage })
         return
       }

@@ -64,13 +64,14 @@ export function UsageMini() {
 }
 
 export function UsageDialog() {
-  const { client, setDialog, usage } = useStore()
+  const { client, setDialog, usage, accountUsage, setDialog: openDialog } = useStore()
   useEffect(() => {
     client?.send({ t: 'usage.get' })
     const id = setInterval(() => client?.send({ t: 'usage.get' }), 60_000)
     return () => clearInterval(id)
   }, [client])
   const providers: Provider[] = ['claude', 'codex']
+  const extraClaude = Object.values(accountUsage).filter((u) => u.accountId && u.accountId !== 'default')
   return (
     <div className="modal-backdrop" onClick={() => setDialog('none')}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -94,7 +95,21 @@ export function UsageDialog() {
             </section>
           )
         })}
+        {extraClaude.map((u) => (
+          <section key={u.accountId} className="usage-section">
+            <div className="row">
+              <ProviderLogo provider="claude" size={16} />
+              <strong>Claude · {u.accountLabel}</strong>
+              {u.plan && <span className="chip">{u.plan}</span>}
+              <span className="dim small grow right">{new Date(u.updatedAt).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' })}</span>
+            </div>
+            <UsageBars u={u} />
+          </section>
+        ))}
         <div className="modal-actions">
+          <button className="ghost" onClick={() => openDialog('accounts')}>
+            Konten verwalten
+          </button>
           <button className="primary" onClick={() => setDialog('none')}>
             Schliessen
           </button>

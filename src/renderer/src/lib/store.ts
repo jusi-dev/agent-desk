@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Block, DiffFile, GitHubInfo, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, SearchHit, ServerMessage, Session, SlashCommandInfo, Automation, McpServerEntry, SavedPrompt, UsageStats, BrowserStatus, ExternalAutomationInfo } from '@shared/protocol'
+import type { AccountInfo, Block, DiffFile, GitHubInfo, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, SearchHit, ServerMessage, Session, SlashCommandInfo, Automation, McpServerEntry, SavedPrompt, UsageStats, BrowserStatus, ExternalAutomationInfo } from '@shared/protocol'
 import type { Client } from './ws'
 
 export type Tab = 'chat' | 'diff' | 'terminal' | 'tasks' | 'github'
@@ -19,6 +19,9 @@ interface State {
   groups: Group[]
   models: Record<Provider, ModelOption[]> | null
   usage: Partial<Record<Provider, ProviderUsage>>
+  /** Claude usage per account id (default = 'default'). */
+  accountUsage: Record<string, ProviderUsage>
+  accounts: AccountInfo[]
   stats: UsageStats | null
   prompts: SavedPrompt[]
   mcp: { servers: McpServerEntry[]; errors: string[] } | null
@@ -44,7 +47,7 @@ interface State {
   providers: ProviderStatus[]
   projects: { recent: string[]; home: string }
   fsList: { path: string; dirs: string[]; isGitRepo: boolean; error?: string } | null
-  dialog: 'none' | 'new' | 'remote' | 'import' | 'usage' | 'search' | 'stats' | 'prompts' | 'mcp' | 'automations' | 'compare'
+  dialog: 'none' | 'new' | 'remote' | 'import' | 'usage' | 'search' | 'stats' | 'prompts' | 'mcp' | 'automations' | 'compare' | 'accounts'
   lastError: string | null
   drafts: Record<string, string>
   setDraft(sessionId: string, text: string): void
@@ -120,6 +123,8 @@ export const useStore = create<State>((set, get) => ({
   projects: { recent: [], home: '' },
   fsList: null,
   dialog: 'none',
+  accountUsage: {},
+  accounts: [],
   lastError: null,
   drafts: JSON.parse(localStorage.getItem('agentDesk.drafts') ?? '{}'),
   setDraft: (sessionId, text) =>
@@ -188,10 +193,22 @@ export const useStore = create<State>((set, get) => ({
         break
       case 'usage': {
         const usage = { ...s.usage }
-        for (const u of msg.usage) usage[u.provider] = u
-        set({ usage })
+        const accountUsage = { ...s.accountUsage }
+        for (const u of msg.usage) {
+          if (u.provider === 'claude') {
+            accountUsage[u.accountId ?? 'default'] = u
+            if (!u.accountId || u.accountId === 'default') usage.claude = u
+          } else usage[u.provider] = u
+        }
+        set({ usage, accountUsage })
         break
       }
+      case 'accounts':
+        set({ accounts: msg.accounts })
+        break
+      case 'accounts.loginStarted':
+        set({ tab: 'terminal', dialog: 'none' })
+        break
       case 'import.candidates':
         set({ importCandidates: msg.candidates, importErrors: msg.errors })
         break

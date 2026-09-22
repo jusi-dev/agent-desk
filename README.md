@@ -118,6 +118,16 @@ dem ersten Prompt vorangestellt.
   aus einem Issue eine neue Session mit Worktree starten (der Issue-Text wird als erster Prompt
   gesendet).
 
+## Mehrere Claude-Konten
+
+Über die Kontowahl in der Eingabeleiste („Konten verwalten…“) lassen sich weitere Claude-Logins
+anlegen. Jedes Konto ist ein eigener Claude-Code-Ordner (`~/.agent-desk/claude-accounts/<id>`, via
+`CLAUDE_CONFIG_DIR`) mit eigenem Login und eigenem Kontingent; Settings und CLAUDE.md werden vom
+Standardkonto kopiert. „Anmelden“ startet `claude auth login` im Terminal der aktuellen Session.
+Der Kontingent-Dialog zeigt alle angemeldeten Konten. Beim Kontowechsel in einer Session beginnt eine
+neue Unterhaltung beim anderen Konto, der bisherige Verlauf wird als Kontext übergeben (die Unterhaltung
+selbst liegt im Ordner des alten Kontos und kann dort nicht fortgesetzt werden).
+
 ## Rewind
 
 Beim Überfahren einer eigenen Nachricht erscheint links ein Zurück-Symbol. „Zurückspringen“ verwirft
