@@ -42,6 +42,7 @@ import { loadConfig as cfgLoad, saveConfig, readJson, writeJson } from './config
 import { dropSnapshots, restoreSnapshot, takeSnapshot } from './git/snapshot'
 import { githubAction, githubInfo } from './github'
 import { addAccount, configDirFor, listAccounts, removeAccount } from './accounts'
+import { claudeMarketplaceAction, claudePluginAction, claudePluginsState } from './plugins'
 import { mkdirSync, writeFileSync as writeFileSyncFs } from 'node:fs'
 import { dataDir } from './config'
 
@@ -154,6 +155,7 @@ export class CoreServer {
       void this.remoteInfo().then((info) => this.broadcast({ t: 'remote.info', info }))
     }
     this.claude.onUsage = (u) => this.broadcast({ t: 'usage', usage: [u] })
+    this.claude.onCommands = (sessionId, commands) => this.broadcast({ t: 'commands.invalidate', commands: { [sessionId]: commands } })
     this.codex.onUsage = (u) => this.broadcast({ t: 'usage', usage: [u] })
     this.terms = new TerminalManager(
       (sessionId, data) => this.broadcast({ t: 'term.data', sessionId, data }),
@@ -357,6 +359,51 @@ export class CoreServer {
       case 'tunnel.stop':
         await this.tunnels.stop(msg.kind)
         return
+      case 'plugins.list': {
+        try {
+          const state = msg.provider === 'claude' ? await claudePluginsState(msg.accountId) : await this.codex.pluginsState(msg.refresh)
+          this.send(ws, { t: 'plugins.state', state })
+        } catch (e) {
+          this.send(ws, { t: 'plugins.state', state: { provider: msg.provider, accountId: msg.accountId, plugins: [], marketplaces: [], errors: [(e as Error).message], loadedAt: Date.now() } })
+        }
+        return
+      }
+      case 'plugins.action':
+      case 'plugins.marketplace': {
+        const accounts = msg.allAccounts ? (await listAccounts()).map((a) => a.id) : [msg.accountId ?? 'default']
+        let changed = false
+        try {
+          if (msg.t === 'plugins.action') {
+            if (msg.provider === 'claude') {
+              const r = await claudePluginAction(msg.action, msg.id, accounts, msg.acceptCommand)
+              changed = r.ok
+              this.send(ws, { t: 'plugins.result', req: msg.req, ok: r.ok, message: r.message, confirm: r.confirm ? { ...r.confirm, id: msg.id, provider: 'claude', action: msg.action } : undefined })
+            } else {
+              const r = await this.codex.pluginAction(msg.action, msg.id)
+              changed = r.ok
+              this.send(ws, { t: 'plugins.result', req: msg.req, ok: r.ok, message: r.message, appsNeedingAuth: r.appsNeedingAuth })
+            }
+          } else {
+            const target = msg.action === 'add' ? msg.source?.trim() : msg.name
+            if (msg.action !== 'update' && !target) throw new Error('Quelle oder Name fehlt')
+            const r = msg.provider === 'claude' ? await claudeMarketplaceAction(msg.action, target, accounts) : await this.codex.marketplaceAction(msg.action, target)
+            changed = r.ok
+            this.send(ws, { t: 'plugins.result', req: msg.req, ok: r.ok, message: r.message })
+          }
+        } catch (e) {
+          this.send(ws, { t: 'plugins.result', req: msg.req, ok: false, message: (e as Error).message })
+        }
+        if (changed) await this.afterPluginChange(msg.provider, accounts)
+        const state = msg.provider === 'claude' ? await claudePluginsState(msg.accountId) : await this.codex.pluginsState()
+        this.send(ws, { t: 'plugins.state', state })
+        return
+      }
+      case 'plugins.reload': {
+        await this.afterPluginChange('claude')
+        await this.afterPluginChange('codex')
+        this.send(ws, { t: 'plugins.result', req: msg.req, ok: true, message: 'Plugins in allen laufenden Sessions neu geladen.' })
+        return
+      }
       case 'accounts.list':
         this.send(ws, { t: 'accounts', accounts: await listAccounts() })
         return
@@ -365,8 +412,12 @@ export class CoreServer {
         this.broadcast({ t: 'accounts', accounts: await listAccounts() })
         return
       case 'accounts.remove': {
+        // Stop Claude processes of this account (including ones still shutting down) and wait for them to exit;
+        // a late write would otherwise recreate the folder.
+        const users = this.store.list().filter((s) => s.accountId === msg.id)
+        await this.claude.stopAccount(msg.id)
         removeAccount(msg.id)
-        for (const s of this.store.list()) if (s.accountId === msg.id) this.patchSession(s.id, { accountId: undefined })
+        for (const s of users) this.patchSession(s.id, { accountId: undefined, providerSessionId: undefined, resumeAt: undefined, providerCheckpoint: undefined })
         this.broadcast({ t: 'accounts', accounts: await listAccounts() })
         return
       }
@@ -967,6 +1018,17 @@ export class CoreServer {
     if (existsSync(cwd)) rememberProject(cwd)
     this.store.upsert(session)
     this.store.setBlocks(session.id, data.blocks)
+  }
+
+  /** After plugin changes: running sessions pick them up and every client drops its cached slash list. */
+  private async afterPluginChange(provider: Provider, accounts?: string[]): Promise<void> {
+    if (provider === 'claude') {
+      const commands = await this.claude.reloadPlugins(accounts).catch(() => ({}))
+      this.broadcast({ t: 'commands.invalidate', commands })
+    } else {
+      await this.codex.reloadSkills().catch(() => undefined)
+      this.broadcast({ t: 'commands.invalidate' })
+    }
   }
 
   private async deleteSession(id: string, removeWt: boolean): Promise<void> {

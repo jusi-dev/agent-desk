@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { applyTheme, rememberTheme, storedTheme, type ThemeName } from './theme'
-import type { AccountInfo, Block, DiffFile, GitHubInfo, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, SearchHit, ServerMessage, Session, SlashCommandInfo, Automation, McpServerEntry, SavedPrompt, UsageStats, BrowserStatus, ExternalAutomationInfo } from '@shared/protocol'
+import type { AccountInfo, PluginsState, PluginAction, Block, DiffFile, GitHubInfo, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, SearchHit, ServerMessage, Session, SlashCommandInfo, Automation, McpServerEntry, SavedPrompt, UsageStats, BrowserStatus, ExternalAutomationInfo } from '@shared/protocol'
 import type { Client } from './ws'
 
 export type Tab = 'chat' | 'diff' | 'terminal' | 'tasks' | 'github'
@@ -23,6 +23,9 @@ interface State {
   /** Claude usage per account id (default = 'default'). */
   accountUsage: Record<string, ProviderUsage>
   accounts: AccountInfo[]
+  plugins: Partial<Record<Provider, PluginsState>>
+  /** Results of plugin actions by request id; `confirm` asks before running a plugin's own install command. */
+  pluginResults: Record<string, { ok: boolean; message: string; confirm?: { command: string; sha256: string; id: string; provider: Provider; action: PluginAction }; appsNeedingAuth?: { name: string; installUrl: string | null }[] }>
   stats: UsageStats | null
   prompts: SavedPrompt[]
   mcp: { servers: McpServerEntry[]; errors: string[] } | null
@@ -48,7 +51,7 @@ interface State {
   providers: ProviderStatus[]
   projects: { recent: string[]; home: string }
   fsList: { path: string; dirs: string[]; isGitRepo: boolean; error?: string } | null
-  dialog: 'none' | 'new' | 'remote' | 'import' | 'usage' | 'search' | 'stats' | 'prompts' | 'mcp' | 'automations' | 'compare' | 'accounts'
+  dialog: 'none' | 'new' | 'remote' | 'import' | 'usage' | 'search' | 'stats' | 'prompts' | 'mcp' | 'automations' | 'compare' | 'accounts' | 'plugins'
   lastError: string | null
   theme: ThemeName
   setTheme(t: ThemeName): void
@@ -128,6 +131,8 @@ export const useStore = create<State>((set, get) => ({
   dialog: 'none',
   accountUsage: {},
   accounts: [],
+  plugins: {},
+  pluginResults: {},
   lastError: null,
   theme: storedTheme(),
   setTheme: (theme) => {
@@ -223,6 +228,16 @@ export const useStore = create<State>((set, get) => ({
         set({ usage, accountUsage })
         break
       }
+      case 'plugins.state':
+        set({ plugins: { ...s.plugins, [msg.state.provider]: msg.state } })
+        break
+      case 'plugins.result':
+        set({ pluginResults: { ...s.pluginResults, [msg.req]: { ok: msg.ok, message: msg.message, confirm: msg.confirm, appsNeedingAuth: msg.appsNeedingAuth } } })
+        break
+      case 'commands.invalidate':
+        // Plugins changed: take fresh lists where the server sent them, refetch the rest on the next "/".
+        set({ commands: msg.commands ? { ...msg.commands } : {} })
+        break
       case 'accounts':
         set({ accounts: msg.accounts })
         break

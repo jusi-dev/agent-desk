@@ -15,6 +15,8 @@ export interface AppConfig {
   cloudflareHostname?: string
   /** UI design: classic (solid) or glass (Liquid Glass, native vibrancy on macOS). */
   theme?: 'classic' | 'glass'
+  /** Codex plugins switched off for Agent Desk's own app-server (undefined = the desktop-only defaults). */
+  codexPluginsOff?: string[]
   /** Additional Claude logins, each with its own CLAUDE_CONFIG_DIR. */
   accounts: { id: string; label: string; configDir: string }[]
   /** Electron remote-debugging port (loopback) the agent browser proxy connects to. */
@@ -48,7 +50,8 @@ export function loadConfig(): AppConfig {
     accounts: cfg.accounts ?? [],
     cloudflareTunnelToken: cfg.cloudflareTunnelToken,
     cloudflareHostname: cfg.cloudflareHostname,
-    theme: cfg.theme === 'glass' ? 'glass' : 'classic'
+    theme: cfg.theme === 'glass' ? 'glass' : 'classic',
+    codexPluginsOff: cfg.codexPluginsOff
   }
   saveConfig(cached)
   return cached

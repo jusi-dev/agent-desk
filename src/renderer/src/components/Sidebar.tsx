@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { usePointerDrag } from '../lib/dnd'
 import { UsageMini } from './UsageDialog'
-import { Archive, ArchiveRestore, BarChart3, BookMarked, CalendarClock, ChevronDown, ChevronRight, Download, FolderPlus, Gauge, LayoutGrid, Plug, Search, MoreHorizontal, Pencil, Plus, Smartphone, Trash2, X } from 'lucide-react'
+import { Archive, ArchiveRestore, BarChart3, BookMarked, CalendarClock, ChevronDown, ChevronRight, Download, FolderPlus, Gauge, LayoutGrid, Plug, Search, MoreHorizontal, Pencil, Plus, Puzzle, Smartphone, Trash2, X } from 'lucide-react'
 import { useStore } from '../lib/store'
 import type { Group, Session } from '@shared/protocol'
 import { ProviderBadge } from './icons'
@@ -262,6 +262,9 @@ export function Sidebar() {
               </button>
               <button onClick={() => (setDialog('automations'), setTools(false))}>
                 <CalendarClock size={13} /> Automationen
+              </button>
+              <button onClick={() => (setDialog('plugins'), setTools(false))}>
+                <Puzzle size={13} /> Plugins
               </button>
               <div className="menu-sep" />
               <div className="menu-title">Design</div>

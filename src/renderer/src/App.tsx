@@ -16,6 +16,7 @@ import { CompareDialog } from './components/CompareDialog'
 import { BrowserPanel } from './components/BrowserPanel'
 import { SearchDialog } from './components/SearchDialog'
 import { AccountsDialog } from './components/AccountsDialog'
+import { PluginsDialog } from './components/PluginsDialog'
 import { AppMark } from './components/icons'
 import { Plus } from 'lucide-react'
 
@@ -100,6 +101,7 @@ export function App() {
       {dialog === 'compare' && <CompareDialog />}
       {dialog === 'search' && <SearchDialog />}
       {dialog === 'accounts' && <AccountsDialog />}
+      {dialog === 'plugins' && <PluginsDialog />}
     </div>
   )
 }

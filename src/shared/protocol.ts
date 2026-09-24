@@ -250,6 +250,53 @@ export interface UsageWindow {
   status?: 'ok' | 'warning' | 'rejected'
 }
 
+export interface PluginComponents {
+  skills: number
+  agents: number
+  commands: number
+  hooks: boolean
+  mcp: number
+}
+
+export interface PluginEntry {
+  provider: Provider
+  /** plugin@marketplace */
+  id: string
+  name: string
+  marketplace: string
+  description?: string
+  version?: string
+  installed: boolean
+  enabled: boolean
+  /** Claude: user, project or local. */
+  scope?: string
+  projectPath?: string
+  installCount?: number
+  /** Claude: read from the installed plugin folder. */
+  components?: PluginComponents
+  /** Codex plugins built for the Codex desktop app; their tools only exist there. */
+  desktopOnly?: boolean
+  /** Switched off for Agent Desk's own Codex server only (config.toml stays untouched). */
+  offInAgentDesk?: boolean
+  note?: string
+}
+
+export interface PluginMarketplace {
+  name: string
+  source: string
+}
+
+export interface PluginsState {
+  provider: Provider
+  accountId?: string
+  plugins: PluginEntry[]
+  marketplaces: PluginMarketplace[]
+  errors: string[]
+  loadedAt: number
+}
+
+export type PluginAction = 'install' | 'uninstall' | 'enable' | 'disable' | 'update' | 'useInAgentDesk' | 'offInAgentDesk'
+
 export interface AccountInfo {
   id: string
   label: string
@@ -473,6 +520,10 @@ export type ClientMessage =
   | { t: 'tunnel.start'; kind: TunnelKind }
   | { t: 'tunnel.stop'; kind: TunnelKind }
   | { t: 'accounts.list' }
+  | { t: 'plugins.list'; provider: Provider; accountId?: string; refresh?: boolean }
+  | { t: 'plugins.action'; req: string; provider: Provider; action: PluginAction; id: string; accountId?: string; allAccounts?: boolean; acceptCommand?: string }
+  | { t: 'plugins.marketplace'; req: string; provider: Provider; action: 'add' | 'remove' | 'update'; source?: string; name?: string; accountId?: string; allAccounts?: boolean }
+  | { t: 'plugins.reload'; req: string }
   | { t: 'accounts.add'; label: string }
   | { t: 'accounts.remove'; id: string }
   | { t: 'accounts.login'; id: string; sessionId: string }
@@ -501,6 +552,18 @@ export type ServerMessage =
   | { t: 'models'; models: Record<Provider, ModelOption[]> }
   | { t: 'usage'; usage: ProviderUsage[] }
   | { t: 'accounts'; accounts: AccountInfo[] }
+  | { t: 'plugins.state'; state: PluginsState }
+  | {
+      t: 'plugins.result'
+      req: string
+      ok: boolean
+      message: string
+      /** A plugin wants to run its own install command: show it and ask before accepting. */
+      confirm?: { command: string; sha256: string; id: string; provider: Provider; action: PluginAction }
+      appsNeedingAuth?: { name: string; installUrl: string | null }[]
+    }
+  /** Plugins changed: drop cached slash lists; `commands` carries fresh lists for running sessions. */
+  | { t: 'commands.invalidate'; commands?: Record<string, SlashCommandInfo[]> }
   | { t: 'accounts.loginStarted'; sessionId: string; accountId: string }
   | { t: 'session.rewound'; sessionId: string; text: string; error?: string }
   | { t: 'commands'; sessionId: string; commands: SlashCommandInfo[] }

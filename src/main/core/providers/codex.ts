@@ -3,9 +3,10 @@ import { createInterface } from 'node:readline'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { BROWSER_GUIDE, type Attachment, type Block, type ImportCandidate, type ModelOption, type ProviderStatus, type ProviderUsage, type Session, type SlashCommandInfo, type TaskInfo, type McpServerEntry } from '@shared/protocol'
+import { BROWSER_GUIDE, type PluginAction, type PluginEntry, type PluginsState, type Attachment, type Block, type ImportCandidate, type ModelOption, type ProviderStatus, type ProviderUsage, type Session, type SlashCommandInfo, type TaskInfo, type McpServerEntry } from '@shared/protocol'
 import { type AgentProvider, type McpSpec, type SessionSink, newId } from './types'
 import { findBin } from '../env'
+import { loadConfig, saveConfig } from '../config'
 
 // Minimal hand-written subset of the Codex app-server v2 protocol
 // (generated with `codex app-server generate-ts`, codex-cli 0.154).
@@ -104,7 +105,9 @@ export class CodexProvider implements AgentProvider {
     if (this.proc) return
     if (this.starting) return this.starting
     this.starting = new Promise<void>((resolve, reject) => {
-      const proc = spawn(this.codexBin, ['app-server', '--listen', 'stdio://'], {
+      // Plugins built for the Codex desktop app are switched off for this server only (config.toml stays as is).
+      const off = this.offInAgentDesk().filter((id) => /^[\w@-]+$/.test(id)).flatMap((id) => ['-c', `plugins.${id}.enabled=false`])
+      const proc = spawn(this.codexBin, ['app-server', '--listen', 'stdio://', ...off], {
         env: { ...process.env, RUST_LOG: process.env.RUST_LOG ?? 'error' },
         stdio: ['pipe', 'pipe', 'pipe']
       })
@@ -229,6 +232,14 @@ export class CodexProvider implements AgentProvider {
           const d = await ask('Zusätzliche Rechte gewähren?', `${p.reason ?? ''}\n${perms}`)
           if (d === 'deny') this.respond(req.id, { permissions: {}, scope: 'turn' })
           else this.respond(req.id, { permissions: p.permissions, scope: d === 'allow_session' ? 'session' : 'turn' })
+          break
+        }
+        case 'item/tool/call': {
+          // Tools the Codex desktop app provides itself; Agent Desk has no such host.
+          this.respond(req.id, {
+            success: false,
+            contentItems: [{ type: 'inputText', text: `Das Werkzeug "${String(p.tool ?? '')}" stellt nur die Codex-Desktop-App bereit und ist in Agent Desk nicht verfügbar. Nutze andere Werkzeuge, für Browser-Aufgaben das MCP agent_desk_browser.` }]
+          })
           break
         }
         case 'item/tool/requestUserInput': {
@@ -418,6 +429,7 @@ export class CodexProvider implements AgentProvider {
         t.turnId = null
         t.resolveTurn?.()
         t.resolveTurn = null
+        if (this.restartPending) this.restartWhenIdle()
         break
       }
       case 'error': {
@@ -506,6 +518,150 @@ export class CodexProvider implements AgentProvider {
 
   private skillCache = new Map<string, SlashCommandInfo[]>()
 
+  // ------------------------------------------------------------- plugins
+  /** Built for the Codex desktop app: their tools come from the app itself (evidence: plugin files). */
+  static readonly DESKTOP_ONLY = [
+    'browser@openai-bundled',
+    'chrome@openai-bundled',
+    'codex-app-tools@openai-bundled',
+    'unified-computer-use@openai-bundled',
+    'visualize@openai-bundled'
+  ]
+  private restartPending = false
+
+  private offInAgentDesk(): string[] {
+    return loadConfig().codexPluginsOff ?? CodexProvider.DESKTOP_ONLY
+  }
+
+  /** Restart the app-server so spawn-time overrides apply, once no Codex turn is running. Threads resume on the next prompt. */
+  private restartWhenIdle(): void {
+    if ([...this.threads.values()].some((t) => t.turnId)) {
+      this.restartPending = true
+      return
+    }
+    this.restartPending = false
+    this.proc?.kill()
+  }
+
+  /** Reload skills after plugin changes and forget every session's cached list. */
+  async reloadSkills(): Promise<void> {
+    this.skillCache.clear()
+    if (!this.proc) return
+    await this.request('skills/list', { forceReload: true }).catch(() => undefined)
+  }
+
+  async pluginsState(refresh = false): Promise<PluginsState> {
+    await this.ensureServer()
+    type Summary = {
+      id: string
+      name: string
+      version: string | null
+      localVersion: string | null
+      installed: boolean
+      enabled: boolean
+      installPolicy: string
+      availability: string
+      disabledReason: string | null
+      interface: { displayName: string | null; shortDescription: string | null } | null
+    }
+    const r = await this.request<{ marketplaces: Array<{ name: string; path: string | null; interface: { displayName: string | null } | null; plugins: Summary[] }>; marketplaceLoadErrors: unknown[] }>(
+      'plugin/list',
+      { forceRefetch: refresh }
+    )
+    const off = new Set(this.offInAgentDesk())
+    // Plugins switched off here report disabled; the user's own setting lives in the "user" config layer.
+    let userPlugins: Record<string, { enabled?: boolean }> = {}
+    try {
+      const c = await this.request<{ layers: Array<{ name: { type: string }; config: { plugins?: Record<string, { enabled?: boolean }> } }> | null }>('config/read', { includeLayers: true })
+      userPlugins = c.layers?.find((l) => l.name?.type === 'user')?.config?.plugins ?? {}
+    } catch {
+      /* older app-server: fall back to the reported state */
+    }
+    const reasons: Record<string, string> = { disabled_by_admin: 'Vom Admin gesperrt', plan_not_eligible: 'Nicht in deinem Plan', required_app_unavailable: 'Benötigte App fehlt' }
+    const plugins: PluginEntry[] = []
+    for (const m of r.marketplaces ?? []) {
+      for (const pl of m.plugins) {
+        if (!pl.installed && pl.installPolicy === 'NOT_AVAILABLE') continue
+        plugins.push({
+          provider: 'codex',
+          id: pl.id,
+          name: pl.interface?.displayName || pl.name,
+          marketplace: m.interface?.displayName || m.name,
+          description: pl.interface?.shortDescription ?? undefined,
+          version: pl.localVersion ?? pl.version ?? undefined,
+          installed: pl.installed,
+          enabled: off.has(pl.id) ? pl.installed && userPlugins[pl.id]?.enabled !== false : pl.enabled,
+          desktopOnly: CodexProvider.DESKTOP_ONLY.includes(pl.id),
+          offInAgentDesk: off.has(pl.id),
+          note: pl.disabledReason ? (reasons[pl.disabledReason] ?? pl.disabledReason) : undefined
+        })
+      }
+    }
+    plugins.sort((a, b) => Number(b.installed) - Number(a.installed) || a.name.localeCompare(b.name))
+    const errors = (r.marketplaceLoadErrors ?? []).map((e) => `Marktplatz: ${typeof e === 'object' && e && 'message' in e ? String((e as { message: unknown }).message) : JSON.stringify(e)}`)
+    return {
+      provider: 'codex',
+      plugins,
+      marketplaces: (r.marketplaces ?? []).map((m) => ({ name: m.name, source: m.path ?? 'remote' })),
+      errors,
+      loadedAt: Date.now()
+    }
+  }
+
+  async pluginAction(action: PluginAction, id: string): Promise<{ ok: boolean; message: string; appsNeedingAuth?: { name: string; installUrl: string | null }[] }> {
+    await this.ensureServer()
+    if (action === 'useInAgentDesk' || action === 'offInAgentDesk') {
+      const cfg = loadConfig()
+      const off = new Set(cfg.codexPluginsOff ?? CodexProvider.DESKTOP_ONLY)
+      if (action === 'useInAgentDesk') off.delete(id)
+      else off.add(id)
+      cfg.codexPluginsOff = [...off]
+      saveConfig(cfg)
+      this.restartWhenIdle()
+      return { ok: true, message: `${id} ist in Agent Desk ${action === 'useInAgentDesk' ? 'wieder aktiv' : 'ausgeschaltet'}. Die Codex-App ist davon nicht betroffen.` }
+    }
+    if (action === 'enable' || action === 'disable') {
+      await this.request('config/value/write', { keyPath: `plugins."${id}".enabled`, value: action === 'enable', mergeStrategy: 'replace' })
+      await this.reloadSkills()
+      return { ok: true, message: `${id} ${action === 'enable' ? 'aktiviert' : 'deaktiviert'} (gilt auch für die Codex-App).` }
+    }
+    if (action === 'uninstall') {
+      await this.request('plugin/uninstall', { pluginId: id })
+      await this.reloadSkills()
+      return { ok: true, message: `${id} entfernt.` }
+    }
+    if (action === 'install') {
+      const r = await this.request<{ marketplaces: Array<{ name: string; path: string | null; plugins: Array<{ id: string; name: string }> }> }>('plugin/list', {})
+      const m = r.marketplaces.find((x) => x.plugins.some((p) => p.id === id))
+      const pl = m?.plugins.find((p) => p.id === id)
+      if (!m || !pl) return { ok: false, message: `${id} wurde in keinem Marktplatz gefunden.` }
+      const res = await this.request<{ appsNeedingAuth: Array<{ name: string; installUrl: string | null }> }>(
+        'plugin/install',
+        m.path ? { marketplacePath: m.path, pluginName: pl.name } : { remoteMarketplaceName: m.name, pluginName: pl.name }
+      )
+      await this.reloadSkills()
+      const apps = res.appsNeedingAuth ?? []
+      return { ok: true, message: apps.length ? `${id} installiert. Noch anmelden bei: ${apps.map((a) => a.name).join(', ')}` : `${id} installiert.`, appsNeedingAuth: apps }
+    }
+    return { ok: false, message: 'Updates kommen bei Codex über den Marktplatz (Aktualisieren).' }
+  }
+
+  async marketplaceAction(action: 'add' | 'remove' | 'update', target?: string): Promise<{ ok: boolean; message: string }> {
+    await this.ensureServer()
+    if (action === 'add') {
+      const r = await this.request<{ marketplaceName: string; alreadyAdded: boolean }>('marketplace/add', { source: target })
+      return { ok: true, message: r.alreadyAdded ? `Marktplatz ${r.marketplaceName} war schon vorhanden.` : `Marktplatz ${r.marketplaceName} hinzugefügt.` }
+    }
+    if (action === 'remove') {
+      await this.request('marketplace/remove', { marketplaceName: target })
+      await this.reloadSkills()
+      return { ok: true, message: `Marktplatz ${target} entfernt.` }
+    }
+    await this.request('marketplace/upgrade', { marketplaceName: target ?? null })
+    await this.reloadSkills()
+    return { ok: true, message: target ? `Marktplatz ${target} aktualisiert.` : 'Marktplätze aktualisiert.' }
+  }
+
   async commands(session: Session): Promise<SlashCommandInfo[]> {
     await this.ensureServer()
     const r = await this.request<{ data: Array<{ cwd?: string; skills?: Array<{ name: string; description: string; shortDescription: string | null; path: string | null; enabled: boolean }> }> }>('skills/list', { cwds: [session.cwd] })
@@ -528,7 +684,9 @@ export class CodexProvider implements AgentProvider {
     })
     const input: unknown[] = []
     // "/skill-name rest" → skill input + text, when the name matches a known Codex skill.
-    const m = text.match(/^\/([\w.-]+)\s*([\s\S]*)$/)
+    // Plugin skills are namespaced ("commit-convention:commit"), so the name may contain a colon.
+    const m = text.match(/^\/([\w.:-]+)\s*([\s\S]*)$/)
+    if (m && !this.skillCache.has(session.id)) await this.commands(session).catch(() => [])
     const skill = m ? this.skillCache.get(session.id)?.find((c) => c.name === m[1]) : undefined
     let body = text
     if (skill?.path) {

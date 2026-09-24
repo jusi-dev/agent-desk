@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -92,9 +92,40 @@ async function authStatus(configDir: string): Promise<{ loggedIn: boolean; email
   }
 }
 
+const SHARED_USER_DIRS = ['skills', 'agents', 'commands', 'output-styles']
+
+/**
+ * Makes the user's personal skills, agents, commands and output styles from ~/.claude visible in
+ * an extra account's config dir. Links each entry individually and never replaces anything that
+ * already exists there, so account-specific content stays untouched. Safe to call repeatedly.
+ */
+export function linkSharedUserDirs(configDir: string): void {
+  if (configDir === DEFAULT_CLAUDE_DIR) return
+  for (const d of SHARED_USER_DIRS) {
+    const src = join(DEFAULT_CLAUDE_DIR, d)
+    if (!existsSync(src)) continue
+    const dst = join(configDir, d)
+    try {
+      mkdirSync(dst, { recursive: true })
+      for (const name of readdirSync(src)) {
+        if (existsSync(join(dst, name))) continue
+        try {
+          symlinkSync(join(src, name), join(dst, name))
+        } catch {
+          /* dangling link or race: leave it */
+        }
+      }
+    } catch (e) {
+      console.warn('[accounts] could not share', d, (e as Error).message)
+    }
+  }
+}
+
 export async function listAccounts(): Promise<AccountInfo[]> {
   const cfg = loadConfig()
   const all = [{ id: 'default', label: 'Standard', configDir: DEFAULT_CLAUDE_DIR }, ...cfg.accounts]
+  // New skills or agents in ~/.claude show up in extra accounts too.
+  for (const a of cfg.accounts) linkSharedUserDirs(a.configDir)
   return Promise.all(
     all.map(async (a) => {
       const st = await authStatus(a.configDir)
@@ -109,6 +140,7 @@ export function addAccount(label: string): AccountInfo {
   const id = Math.random().toString(36).slice(2, 8)
   const configDir = join(accountsRoot(), id)
   mkdirSync(configDir, { recursive: true })
+  linkSharedUserDirs(configDir)
   for (const f of ['settings.json', 'CLAUDE.md']) {
     const src = join(DEFAULT_CLAUDE_DIR, f)
     if (existsSync(src)) copyFileSync(src, join(configDir, f))

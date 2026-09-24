@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, ListPlus, Paperclip, Square, X } from 'lucide-react'
 import type { Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
@@ -66,7 +66,23 @@ export function ChatView({ session }: { session: Session }) {
   useEffect(() => {
     if (slashMatch && !cmdList) client?.send({ t: 'commands.list', sessionId: session.id })
   }, [slashMatch ? 1 : 0, cmdList, client, session.id])
-  const slashHits = slashMatch ? (cmdList ?? []).filter((c) => c.name.toLowerCase().startsWith(slashMatch[1].toLowerCase())).slice(0, 12) : []
+  // Plugin commands are namespaced ("elixir-ash-zway:ash-plan"): match the full name, the part after the
+  // colon, or anywhere, and rank in that order so "/ash-plan" and "/xray" find their plugin commands.
+  const slashHits = useMemo(() => {
+    if (!slashMatch) return []
+    const q = slashMatch[1].toLowerCase()
+    const rank = (name: string): number => {
+      const n = name.toLowerCase()
+      const short = n.slice(n.indexOf(':') + 1)
+      return n.startsWith(q) ? 0 : short.startsWith(q) ? 1 : n.includes(q) ? 2 : -1
+    }
+    return (cmdList ?? [])
+      .map((c) => ({ c, r: rank(c.name) }))
+      .filter((x) => x.r >= 0)
+      .sort((a, b) => a.r - b.r || a.c.name.localeCompare(b.c.name))
+      .slice(0, 40)
+      .map((x) => x.c)
+  }, [slashMatch?.[1], cmdList])
   useEffect(() => setSlashIdx(0), [slashMatch?.[1]])
   const pickSlash = (name: string) => setText(`/${name} `)
 
@@ -123,9 +139,13 @@ export function ChatView({ session }: { session: Session }) {
         <div className="slash-pop">
           {slashHits.map((c, i) => (
             <button key={c.name} className={`slash-row ${i === slashIdx ? 'active' : ''}`} onMouseEnter={() => setSlashIdx(i)} onClick={() => pickSlash(c.name)}>
-              <span className="slash-name">/{c.name}</span>
+              <span className="slash-name">
+                /{c.name.slice(c.name.indexOf(':') + 1)}
+                {c.name.includes(':') && <span className="slash-ns">{c.name.slice(0, c.name.indexOf(':'))}</span>}
+              </span>
               {c.hint && <span className="dim small">{c.hint}</span>}
-              <span className="slash-desc">{c.description}</span>
+              {/* Claude prefixes plugin descriptions with "(plugin)", which the namespace already shows. */}
+              <span className="slash-desc">{c.name.includes(':') ? c.description.replace(`(${c.name.slice(0, c.name.indexOf(':'))}) `, '') : c.description}</span>
             </button>
           ))}
         </div>

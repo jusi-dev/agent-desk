@@ -115,7 +115,13 @@ interface Live {
   pumping: Promise<void>
   /** Set when Claude Code could not resume the stored session (missing original cwd, unknown id, crash on launch). */
   resumeFailed?: string
+  /** Plugins changed while a turn was running: reload once it ends. */
+  reloadPending?: boolean
+  /** Claude account this process runs under ('default' = ~/.claude). */
+  accountId: string
 }
+
+const toCommandInfo = (c: { name: string; description: string; argumentHint?: string }): SlashCommandInfo => ({ name: c.name, description: c.description ?? '', hint: c.argumentHint || undefined })
 
 const RESUME_FAILURE = /does not exist|No conversation found|session_crash|failed to launch|not found with session/i
 
@@ -252,7 +258,8 @@ export class ClaudeProvider implements AgentProvider {
       tools: new Map(),
       tasks: new Map(),
       taskInfo: new Map(),
-      pumping: Promise.resolve()
+      pumping: Promise.resolve(),
+      accountId: session.accountId ?? 'default'
     }
     const options: Options = {
       cwd: session.cwd,
@@ -516,6 +523,10 @@ export class ClaudeProvider implements AgentProvider {
               outputTokens: usage?.output_tokens
             })
             if (live.lastAssistantUuid) sink().patch({ providerCheckpoint: live.lastAssistantUuid })
+            if (live.reloadPending) {
+              live.reloadPending = false
+              void live.q.reloadPlugins().then((r) => this.onCommands(sessionId, r.commands.map(toCommandInfo))).catch(() => undefined)
+            }
             live.turnActive = false
             live.turnDone?.()
             live.turnDone = null
@@ -576,7 +587,32 @@ export class ClaudeProvider implements AgentProvider {
     let live = this.live.get(session.id)
     if (!live) live = await this.start(session, sink)
     const list = await live.q.supportedCommands()
-    return list.map((c) => ({ name: c.name, description: c.description, hint: c.argumentHint || undefined }))
+    return list.map(toCommandInfo)
+  }
+
+  /** Called with a session's fresh command list after a delayed plugin reload. */
+  onCommands: (sessionId: string, commands: SlashCommandInfo[]) => void = () => {}
+
+  /**
+   * Re-reads plugins in every running session after installs or removals. Idle sessions reload
+   * now and return their new command lists; busy ones reload when their turn ends.
+   */
+  async reloadPlugins(accountIds?: string[]): Promise<Record<string, SlashCommandInfo[]>> {
+    const out: Record<string, SlashCommandInfo[]> = {}
+    for (const [sessionId, live] of this.live) {
+      if (accountIds && !accountIds.includes(live.accountId)) continue
+      if (live.turnActive) {
+        live.reloadPending = true
+        continue
+      }
+      try {
+        const r = await live.q.reloadPlugins()
+        out[sessionId] = r.commands.map(toCommandInfo)
+      } catch (e) {
+        console.warn('[claude] reloadPlugins failed', (e as Error).message)
+      }
+    }
+    return out
   }
 
   async interrupt(sessionId: string): Promise<void> {
@@ -661,10 +697,28 @@ export class ClaudeProvider implements AgentProvider {
     return null
   }
 
+  /** Processes that were told to stop but may still be shutting down, with the account they ran under. */
+  private exiting = new Set<{ accountId: string; done: Promise<void> }>()
+
+  /**
+   * Stops every Claude process of an account and waits until they have exited (bounded), so the
+   * account's folder can be deleted without a late write recreating it.
+   */
+  async stopAccount(accountId: string, timeoutMs = 10_000): Promise<void> {
+    for (const [sessionId, live] of this.live) if (live.accountId === accountId) this.dispose(sessionId)
+    const pending = [...this.exiting].filter((e) => e.accountId === accountId).map((e) => e.done)
+    if (!pending.length) return
+    await Promise.race([Promise.all(pending), new Promise((r) => setTimeout(r, timeoutMs))])
+    await new Promise((r) => setTimeout(r, 300))
+  }
+
   /** Ends the process for this session; the next prompt resumes it with current settings. */
   dispose(sessionId: string): void {
     const live = this.live.get(sessionId)
     if (!live) return
+    const entry = { accountId: live.accountId, done: live.pumping.catch(() => undefined) }
+    this.exiting.add(entry)
+    void entry.done.then(() => this.exiting.delete(entry))
     this.live.delete(sessionId)
     live.inbox.close()
     live.q.close()
