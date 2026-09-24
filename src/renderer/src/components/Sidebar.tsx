@@ -7,7 +7,7 @@ import type { Group, Session } from '@shared/protocol'
 import { ProviderBadge } from './icons'
 
 export function Sidebar() {
-  const { sessions, groups, activeId, select, setDialog, isDesktop, version, connection, client } = useStore()
+  const { sessions, groups, activeId, select, setDialog, isDesktop, version, connection, client, theme, setTheme } = useStore()
   const onDropSession = useCallback((id: string, groupId: string | null) => client?.send({ t: 'session.move', id, groupId }), [client])
   const { dragging, over: dragOver, onPointerDown } = usePointerDrag(onDropSession)
   useEffect(() => {
@@ -263,6 +263,16 @@ export function Sidebar() {
               <button onClick={() => (setDialog('automations'), setTools(false))}>
                 <CalendarClock size={13} /> Automationen
               </button>
+              <div className="menu-sep" />
+              <div className="menu-title">Design</div>
+              <div className="theme-switch">
+                <button className={theme === 'classic' ? 'active' : ''} onClick={() => setTheme('classic')}>
+                  <span className="theme-swatch classic" /> Classic
+                </button>
+                <button className={theme === 'glass' ? 'active' : ''} onClick={() => setTheme('glass')}>
+                  <span className="theme-swatch glass" /> Liquid Glass
+                </button>
+              </div>
             </div>
           )}
         </span>

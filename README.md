@@ -128,6 +128,19 @@ Der Kontingent-Dialog zeigt alle angemeldeten Konten. Beim Kontowechsel in einer
 neue Unterhaltung beim anderen Konto, der bisherige Verlauf wird als Kontext übergeben (die Unterhaltung
 selbst liegt im Ordner des alten Kontos und kann dort nicht fortgesetzt werden).
 
+## Design: Classic und Liquid Glass
+
+Über das Werkzeuge-Menü in der Sidebar-Fusszeile lässt sich zwischen zwei Designs umschalten:
+
+- **Classic**: das bisherige, warme und flächige Design.
+- **Liquid Glass**: an Apples Liquid Glass angelehnt. Durchscheinende, stark weichgezeichnete Flächen
+  mit Lichtkante, schwebende Panels, Kapsel-Bedienelemente und Systemblau als Akzent. Auf dem Mac
+  nutzt das Fenster dabei die native Vibrancy von macOS, der Schreibtisch scheint also durch; im
+  Browser (Handy) übernimmt ein weicher Farbverlauf diese Rolle.
+
+Beide Designs folgen automatisch dem hellen oder dunklen Modus des Systems. Die Wahl wird gespeichert
+(Desktop: in der App-Konfiguration, Browser: pro Gerät) und greift sofort ohne Neustart.
+
 ## Rewind
 
 Beim Überfahren einer eigenen Nachricht erscheint links ein Zurück-Symbol. „Zurückspringen“ verwirft

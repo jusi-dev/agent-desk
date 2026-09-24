@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { applyTheme, storedTheme, type ThemeName } from './theme'
 import type { AccountInfo, Block, DiffFile, GitHubInfo, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, SearchHit, ServerMessage, Session, SlashCommandInfo, Automation, McpServerEntry, SavedPrompt, UsageStats, BrowserStatus, ExternalAutomationInfo } from '@shared/protocol'
 import type { Client } from './ws'
 
@@ -49,6 +50,8 @@ interface State {
   fsList: { path: string; dirs: string[]; isGitRepo: boolean; error?: string } | null
   dialog: 'none' | 'new' | 'remote' | 'import' | 'usage' | 'search' | 'stats' | 'prompts' | 'mcp' | 'automations' | 'compare' | 'accounts'
   lastError: string | null
+  theme: ThemeName
+  setTheme(t: ThemeName): void
   drafts: Record<string, string>
   setDraft(sessionId: string, text: string): void
 
@@ -126,6 +129,11 @@ export const useStore = create<State>((set, get) => ({
   accountUsage: {},
   accounts: [],
   lastError: null,
+  theme: storedTheme(),
+  setTheme: (theme) => {
+    applyTheme(theme)
+    set({ theme })
+  },
   drafts: JSON.parse(localStorage.getItem('agentDesk.drafts') ?? '{}'),
   setDraft: (sessionId, text) =>
     set((st) => {

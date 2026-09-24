@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from 'electr
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { CoreServer } from './core/server'
-import { loadConfig } from './core/config'
+import { loadConfig, saveConfig } from './core/config'
 import { fixPath, scrubInheritedAgentEnv } from './core/env'
 import { ElectronBrowserPane } from './browser-pane'
 
@@ -27,7 +27,10 @@ function createWindow(): void {
     minHeight: 500,
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 16 },
-    backgroundColor: '#1f1e1b',
+    // Liquid Glass lets the desktop shine through (native vibrancy); classic stays solid.
+    ...(loadConfig().theme === 'glass'
+      ? { vibrancy: 'under-window' as const, visualEffectState: 'active' as const, backgroundColor: '#00000000' }
+      : { backgroundColor: '#1f1e1b' }),
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.mjs'),
       sandbox: false
@@ -61,7 +64,20 @@ app.whenReady().then(async () => {
     const icon = join(app.getAppPath(), 'build', 'icon.png')
     if (existsSync(icon)) app.dock?.setIcon(icon)
   }
-  ipcMain.handle('bridge', () => ({ port: cfg.port, token: cfg.token, version: app.getVersion() }))
+  ipcMain.handle('bridge', () => ({ port: cfg.port, token: cfg.token, version: app.getVersion(), theme: loadConfig().theme ?? 'classic' }))
+  ipcMain.handle('set-theme', (_e, theme: 'classic' | 'glass') => {
+    const c = loadConfig()
+    c.theme = theme === 'glass' ? 'glass' : 'classic'
+    saveConfig(c)
+    if (!win || process.platform !== 'darwin') return
+    if (c.theme === 'glass') {
+      win.setBackgroundColor('#00000000')
+      win.setVibrancy('under-window')
+    } else {
+      win.setVibrancy(null)
+      win.setBackgroundColor('#1f1e1b')
+    }
+  })
   ipcMain.handle('pickFolder', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] })
     return r.canceled ? null : r.filePaths[0]
