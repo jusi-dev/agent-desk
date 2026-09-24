@@ -63,6 +63,22 @@ export class ElectronBrowserPane implements BrowserBackend {
     }
   }
 
+  /** Moves all tab views into a freshly created main window (the design switch rebuilds it). */
+  adopt(from: BrowserWindow, to: BrowserWindow): void {
+    for (const t of this.tabs) {
+      try {
+        from.contentView.removeChildView(t.view)
+      } catch {
+        /* old window already gone */
+      }
+      to.contentView.addChildView(t.view)
+    }
+    // Hidden until the new renderer reports where its panel is.
+    this.bounds = null
+    this.visible = false
+    this.layout()
+  }
+
   /** Renderer reports where the panel is (window coordinates) or null when closed. */
   setBounds(b: { x: number; y: number; width: number; height: number } | null): void {
     this.bounds = b

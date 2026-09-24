@@ -6,7 +6,7 @@ import './styles.css'
 import '@xterm/xterm/css/xterm.css'
 
 // Apply the last design before first paint to avoid a flash of the other theme.
-applyTheme(storedTheme(), false)
+applyTheme(storedTheme())
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

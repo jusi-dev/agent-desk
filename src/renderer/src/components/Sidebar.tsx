@@ -272,6 +272,15 @@ export function Sidebar() {
                 <button className={theme === 'glass' ? 'active' : ''} onClick={() => setTheme('glass')}>
                   <span className="theme-swatch glass" /> Liquid Glass
                 </button>
+                {theme === 'glass' && (
+                  <div className="dim small theme-note">
+                    {document.documentElement.dataset.glass === 'native'
+                      ? 'Natives macOS Liquid Glass'
+                      : document.documentElement.dataset.glass === 'vibrancy'
+                        ? 'macOS-Vibrancy (Liquid Glass ab macOS 26)'
+                        : 'Nachbildung im Browser'}
+                  </div>
+                )}
               </div>
             </div>
           )}

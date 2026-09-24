@@ -64,11 +64,10 @@ export class Client {
 export async function resolveConnection(): Promise<{ httpUrl: string; wsUrl: string; token: string; isDesktop: boolean }> {
   if (window.agentDesk) {
     const b = await window.agentDesk.bridge()
-    // The desktop config is authoritative for the design (it also drives native vibrancy).
-    if (b.theme && b.theme !== document.documentElement.dataset.style) {
-      const { applyTheme } = await import('./theme')
-      applyTheme(b.theme, false)
-    }
+    // The desktop config is authoritative for the design; it also decided the window material.
+    const { applyTheme } = await import('./theme')
+    if (b.theme && b.theme !== document.documentElement.dataset.style) applyTheme(b.theme)
+    document.documentElement.dataset.glass = b.glass ?? 'none'
     return { httpUrl: `http://127.0.0.1:${b.port}`, wsUrl: `ws://127.0.0.1:${b.port}`, token: b.token, isDesktop: true }
   }
   const hash = new URLSearchParams(location.hash.replace(/^#/, ''))

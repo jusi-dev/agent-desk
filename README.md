@@ -133,13 +133,16 @@ selbst liegt im Ordner des alten Kontos und kann dort nicht fortgesetzt werden).
 Über das Werkzeuge-Menü in der Sidebar-Fusszeile lässt sich zwischen zwei Designs umschalten:
 
 - **Classic**: das bisherige, warme und flächige Design.
-- **Liquid Glass**: an Apples Liquid Glass angelehnt. Durchscheinende, stark weichgezeichnete Flächen
-  mit Lichtkante, schwebende Panels, Kapsel-Bedienelemente und Systemblau als Akzent. Auf dem Mac
-  nutzt das Fenster dabei die native Vibrancy von macOS, der Schreibtisch scheint also durch; im
-  Browser (Handy) übernimmt ein weicher Farbverlauf diese Rolle.
+- **Liquid Glass**: auf dem Mac (macOS 26+) echtes, natives Liquid Glass. Das Fenster wird transparent
+  erzeugt und bekommt über [`electron-liquid-glass`](https://github.com/Meridius-Labs/electron-liquid-glass)
+  Apples `NSGlassEffectView` hinter den Webinhalt. Die Sidebar liegt direkt auf dem Glas, Chat und
+  Browser-Panel sind getönte Flächen darüber. Auf älterem macOS fällt das Paket auf Vibrancy zurück;
+  im Menü steht, welche Variante aktiv ist. Im Browser (Handy) gibt es eine CSS-Nachbildung.
 
-Beide Designs folgen automatisch dem hellen oder dunklen Modus des Systems. Die Wahl wird gespeichert
-(Desktop: in der App-Konfiguration, Browser: pro Gerät) und greift sofort ohne Neustart.
+Die Transparenz eines Fensters lässt sich nur beim Erzeugen festlegen. Beim Umschalten baut die App
+deshalb ein neues Fenster an gleicher Stelle auf und schliesst das alte; Sessions, laufende Agenten,
+Terminals und die Tabs des Agenten-Browsers laufen im Hauptprozess weiter. Einzelne Bedienelemente
+(Knöpfe, Tabs) sind HTML und bekommen kein natives Glas, nur das Fenster als Ganzes.
 
 ## Rewind
 

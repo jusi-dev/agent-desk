@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { applyTheme, storedTheme, type ThemeName } from './theme'
+import { applyTheme, rememberTheme, storedTheme, type ThemeName } from './theme'
 import type { AccountInfo, Block, DiffFile, GitHubInfo, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, SearchHit, ServerMessage, Session, SlashCommandInfo, Automation, McpServerEntry, SavedPrompt, UsageStats, BrowserStatus, ExternalAutomationInfo } from '@shared/protocol'
 import type { Client } from './ws'
 
@@ -131,8 +131,20 @@ export const useStore = create<State>((set, get) => ({
   lastError: null,
   theme: storedTheme(),
   setTheme: (theme) => {
-    applyTheme(theme)
     set({ theme })
+    if (window.agentDesk) {
+      // Desktop: the main process swaps in a window with the right material and the new page
+      // loads with this design; only apply locally when no rebuild happens (e.g. same theme).
+      rememberTheme(theme)
+      void window.agentDesk
+        .setTheme(theme)
+        .then((r) => {
+          if (!r?.recreate) applyTheme(theme)
+        })
+        .catch(() => applyTheme(theme))
+      return
+    }
+    applyTheme(theme)
   },
   drafts: JSON.parse(localStorage.getItem('agentDesk.drafts') ?? '{}'),
   setDraft: (sessionId, text) =>
