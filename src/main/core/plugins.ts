@@ -26,7 +26,7 @@ interface CliResult {
  * Claude Code reads `<cwd>/.claude/settings.json` as project settings, so with cwd = HOME a
  * scope-less command in one account edited the user's real ~/.claude/settings.json.
  */
-function neutralCwd(): string {
+export function neutralCwd(): string {
   let dir = join(tmpdir(), 'agent-desk-cli')
   if (!relative(homedir(), dir).startsWith('..')) dir = `/tmp/agent-desk-cli-${process.getuid?.() ?? 0}`
   mkdirSync(dir, { recursive: true })

@@ -1,9 +1,21 @@
 import { create } from 'zustand'
 import { applyTheme, rememberTheme, storedTheme, type ThemeName } from './theme'
-import type { AccountInfo, PluginsState, PluginAction, Block, DiffFile, GitHubInfo, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, SearchHit, ServerMessage, Session, SlashCommandInfo, Automation, McpServerEntry, SavedPrompt, UsageStats, BrowserStatus, ExternalAutomationInfo } from '@shared/protocol'
+import type { AccountInfo, LookInfo, PluginsState, PluginAction, Block, DiffFile, GitHubInfo, Group, ImportCandidate, ModelOption, Provider, ProviderStatus, ProviderUsage, RemoteInfo, SearchHit, ServerMessage, Session, SlashCommandInfo, Automation, McpServerEntry, SavedPrompt, UsageStats, BrowserStatus, ExternalAutomationInfo } from '@shared/protocol'
 import type { Client } from './ws'
 
-export type Tab = 'chat' | 'diff' | 'terminal' | 'tasks' | 'github'
+export type Tab = 'chat' | 'diff' | 'tasks' | 'github'
+
+/** This window shows one chat on its own (opened with "In eigenem Fenster"). */
+const POPOUT = new URLSearchParams(location.search).get('popout')
+
+const readPanes = (): string[] => {
+  try {
+    const v = JSON.parse(localStorage.getItem('agentDesk.panes') ?? '[]') as unknown
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 2) : []
+  } catch {
+    return []
+  }
+}
 
 interface State {
   client: Client | null
@@ -18,7 +30,10 @@ interface State {
   version: string
   sessions: Session[]
   groups: Group[]
+  /** Codex list and the default Claude account's list. */
   models: Record<Provider, ModelOption[]> | null
+  /** Claude model lists per account id ('default' included); accounts can differ by plan. */
+  claudeModels: Record<string, ModelOption[]>
   usage: Partial<Record<Provider, ProviderUsage>>
   /** Claude usage per account id (default = 'default'). */
   accountUsage: Record<string, ProviderUsage>
@@ -32,6 +47,10 @@ interface State {
   automations: Automation[]
   externalAutomations: ExternalAutomationInfo[] | null
   browser: BrowserStatus | null
+  /** The user's own design (theme.css), see lib/look.ts. */
+  look: LookInfo | null
+  /** Short notice at the bottom of the window (see lib/mods.ts toast()). */
+  toast: { text: string; id: number } | null
   /** Right-hand panel content. */
   sidePanel: 'browser' | 'terminal' | null
   setSidePanel(p: 'browser' | 'terminal' | null): void
@@ -42,16 +61,27 @@ interface State {
   importCandidates: ImportCandidate[] | null
   importErrors: string[]
   importResult: { imported: number; errors: string[] } | null
+  /** The focused chat (in split view: the pane last clicked). */
   activeId: string | null
+  /** Chats in the main area: one, or two side by side (split view). */
+  panes: string[]
+  /** Width share of the left pane in split view. */
+  splitRatio: number
+  setSplitRatio(r: number): void
+  /** Set when this window shows one chat on its own. */
+  popout: string | null
+  /** Chats that currently have a window of their own (desktop). */
+  popouts: string[]
   blocks: Record<string, Block[]>
   diffs: Record<string, { files: DiffFile[]; error?: string; loadedAt: number }>
-  tab: Tab
+  /** Open tab per session (chat, diff, …). */
+  tabs: Record<string, Tab>
   sidebarOpen: boolean
   remote: RemoteInfo | null
   providers: ProviderStatus[]
   projects: { recent: string[]; home: string }
   fsList: { path: string; dirs: string[]; isGitRepo: boolean; error?: string } | null
-  dialog: 'none' | 'new' | 'remote' | 'import' | 'usage' | 'search' | 'stats' | 'prompts' | 'mcp' | 'automations' | 'compare' | 'accounts' | 'plugins'
+  dialog: 'none' | 'new' | 'remote' | 'import' | 'usage' | 'search' | 'stats' | 'prompts' | 'mcp' | 'automations' | 'compare' | 'accounts' | 'plugins' | 'designs'
   lastError: string | null
   theme: ThemeName
   setTheme(t: ThemeName): void
@@ -62,7 +92,11 @@ interface State {
   setConnection(s: State['connection']): void
   handle(msg: ServerMessage): void
   select(id: string | null): void
-  setTab(t: Tab): void
+  /** Split view: show a chat next to the focused one. */
+  openBeside(id: string): void
+  /** Split view: close one side. */
+  closePane(id: string): void
+  setTab(sessionId: string, t: Tab): void
   setSidebar(open: boolean): void
   setDialog(d: State['dialog']): void
   clearError(): void
@@ -101,6 +135,7 @@ export const useStore = create<State>((set, get) => ({
   sessions: [],
   groups: [],
   models: null,
+  claudeModels: {},
   usage: {},
   stats: null,
   prompts: [],
@@ -108,9 +143,12 @@ export const useStore = create<State>((set, get) => ({
   automations: [],
   externalAutomations: null,
   browser: null,
-  sidePanel: (localStorage.getItem('agentDesk.sidePanel') as 'browser' | 'terminal' | null) || (new URLSearchParams(location.search).get('panel') === 'browser' ? 'browser' : null),
+  look: null,
+  toast: null,
+  // Pop-out windows start without a panel and keep theirs to themselves.
+  sidePanel: POPOUT ? null : (localStorage.getItem('agentDesk.sidePanel') as 'browser' | 'terminal' | null) || (new URLSearchParams(location.search).get('panel') === 'browser' ? 'browser' : null),
   setSidePanel: (p) => {
-    localStorage.setItem('agentDesk.sidePanel', p ?? '')
+    if (!POPOUT) localStorage.setItem('agentDesk.sidePanel', p ?? '')
     set({ sidePanel: p })
   },
   terminalSlot: null,
@@ -119,10 +157,18 @@ export const useStore = create<State>((set, get) => ({
   importCandidates: null,
   importErrors: [],
   importResult: null,
-  activeId: localStorage.getItem('agentDesk.active'),
+  activeId: POPOUT ?? localStorage.getItem('agentDesk.active'),
+  panes: POPOUT ? [POPOUT] : readPanes(),
+  splitRatio: Number(localStorage.getItem('agentDesk.splitRatio')) || 0.5,
+  setSplitRatio: (splitRatio) => {
+    localStorage.setItem('agentDesk.splitRatio', String(splitRatio))
+    set({ splitRatio })
+  },
+  popout: POPOUT,
+  popouts: [],
   blocks: {},
   diffs: {},
-  tab: 'chat',
+  tabs: {},
   sidebarOpen: window.innerWidth > 800,
   remote: null,
   providers: [],
@@ -163,12 +209,45 @@ export const useStore = create<State>((set, get) => ({
   setClient: (client, isDesktop, httpUrl, token) => set({ client, isDesktop, httpUrl, token }),
   setConnection: (connection) => set({ connection }),
   select: (id) => {
-    if (id) localStorage.setItem('agentDesk.active', id)
-    else localStorage.removeItem('agentDesk.active')
-    set({ activeId: id, tab: 'chat', sidebarOpen: window.innerWidth > 800 ? get().sidebarOpen : false })
-    if (id && !get().blocks[id]) get().client?.send({ t: 'session.open', id })
+    const st = get()
+    // A pop-out window stays on its chat.
+    if (st.popout && id !== st.popout) return
+    // Split view: a chat already shown just gets the focus, any other replaces the focused side.
+    const panes = !id ? [] : st.panes.includes(id) ? st.panes : st.panes.length === 2 ? st.panes.map((p) => (p === st.activeId ? id : p)) : [id]
+    const fresh = !!id && !st.panes.includes(id)
+    if (!st.popout) {
+      if (id) localStorage.setItem('agentDesk.active', id)
+      else localStorage.removeItem('agentDesk.active')
+      localStorage.setItem('agentDesk.panes', JSON.stringify(panes))
+    }
+    set({
+      activeId: id,
+      panes,
+      tabs: id && fresh ? { ...st.tabs, [id]: 'chat' } : st.tabs,
+      sidebarOpen: window.innerWidth > 800 ? st.sidebarOpen : false
+    })
+    if (id && !st.blocks[id]) st.client?.send({ t: 'session.open', id })
   },
-  setTab: (tab) => set({ tab }),
+  openBeside: (id) => {
+    const st = get()
+    if (st.popout) return
+    if (st.panes.includes(id)) return get().select(id)
+    const cur = st.activeId && st.panes.includes(st.activeId) ? st.activeId : null
+    const panes = !cur ? [id] : st.panes.length === 2 ? st.panes.map((p) => (p === cur ? p : id)) : [cur, id]
+    localStorage.setItem('agentDesk.panes', JSON.stringify(panes))
+    localStorage.setItem('agentDesk.active', id)
+    set({ panes, activeId: id, tabs: { ...st.tabs, [id]: 'chat' } })
+    if (!st.blocks[id]) st.client?.send({ t: 'session.open', id })
+  },
+  closePane: (id) => {
+    const st = get()
+    const panes = st.panes.filter((p) => p !== id)
+    const activeId = st.activeId && panes.includes(st.activeId) ? st.activeId : (panes[0] ?? null)
+    localStorage.setItem('agentDesk.panes', JSON.stringify(panes))
+    if (activeId) localStorage.setItem('agentDesk.active', activeId)
+    set({ panes, activeId })
+  },
+  setTab: (sessionId, tab) => set({ tabs: { ...get().tabs, [sessionId]: tab } }),
   setSidebar: (sidebarOpen) => set({ sidebarOpen }),
   setDialog: (dialog) => set({ dialog, importResult: null, importCandidates: dialog === 'import' ? null : get().importCandidates }),
   clearError: () => set({ lastError: null }),
@@ -178,9 +257,12 @@ export const useStore = create<State>((set, get) => ({
     switch (msg.t) {
       case 'hello': {
         set({ sessions: msg.sessions, groups: msg.groups, version: msg.version })
-        const active = s.activeId && msg.sessions.some((x) => x.id === s.activeId) ? s.activeId : msg.sessions[0]?.id ?? null
-        set({ activeId: active, blocks: {} })
-        if (active) s.client?.send({ t: 'session.open', id: active })
+        const exists = (id: string | null): id is string => !!id && msg.sessions.some((x) => x.id === id)
+        const active = exists(s.activeId) ? s.activeId : (msg.sessions[0]?.id ?? null)
+        let panes = s.panes.filter(exists)
+        if (active && !panes.includes(active)) panes = panes.length === 2 ? [panes[0], active] : [...panes, active].slice(-2)
+        set({ activeId: active, panes, blocks: {} })
+        for (const id of panes) s.client?.send({ t: 'session.open', id })
         break
       }
       case 'sessions':
@@ -189,9 +271,14 @@ export const useStore = create<State>((set, get) => ({
       case 'groups':
         set({ groups: msg.groups })
         break
-      case 'models':
-        set({ models: msg.models })
+      case 'models': {
+        const acct = msg.accountId ?? 'default'
+        set({
+          models: { claude: acct === 'default' ? msg.models.claude : (s.models?.claude ?? msg.models.claude), codex: msg.models.codex },
+          claudeModels: { ...s.claudeModels, [acct]: msg.models.claude }
+        })
         break
+      }
       case 'stats':
         set({ stats: msg.stats })
         break
@@ -209,6 +296,12 @@ export const useStore = create<State>((set, get) => ({
         break
       case 'browser.status':
         set({ browser: msg.status })
+        break
+      case 'look':
+        set({ look: msg.look })
+        break
+      case 'design.result':
+        if (!msg.ok) set({ lastError: msg.message ?? 'Design-Aktion fehlgeschlagen' })
         break
       case 'browser.opened':
         get().setSidePanel('browser')
@@ -242,7 +335,9 @@ export const useStore = create<State>((set, get) => ({
         set({ accounts: msg.accounts })
         break
       case 'accounts.loginStarted':
-        set({ tab: 'terminal', dialog: 'none' })
+        // The login runs in the session's terminal, which lives in the right-hand panel.
+        get().setSidePanel('terminal')
+        set({ dialog: 'none' })
         break
       case 'import.candidates':
         set({ importCandidates: msg.candidates, importErrors: msg.errors })
@@ -256,8 +351,11 @@ export const useStore = create<State>((set, get) => ({
       case 'session.removed': {
         const sessions = s.sessions.filter((x) => x.id !== msg.id)
         const { [msg.id]: _drop, ...blocks } = s.blocks
-        set({ sessions, blocks, activeId: s.activeId === msg.id ? sessions[0]?.id ?? null : s.activeId })
-        if (s.activeId === msg.id && sessions[0]) s.client?.send({ t: 'session.open', id: sessions[0].id })
+        let panes = s.panes.filter((p) => p !== msg.id)
+        const activeId = s.activeId === msg.id ? (panes[0] ?? sessions[0]?.id ?? null) : s.activeId
+        if (activeId && !panes.includes(activeId)) panes = [activeId]
+        set({ sessions, blocks, panes, activeId })
+        if (activeId && activeId !== s.activeId && !blocks[activeId]) s.client?.send({ t: 'session.open', id: activeId })
         break
       }
       case 'session.blocks':
@@ -269,6 +367,12 @@ export const useStore = create<State>((set, get) => ({
         if (!per) pendingDeltas.set(msg.sessionId, (per = new Map()))
         per.set(msg.blockId, (per.get(msg.blockId) ?? '') + msg.delta)
         if (!deltaTimer) deltaTimer = setTimeout(flushDeltas, 50)
+        break
+      }
+      case 'block.remove': {
+        pendingDeltas.get(msg.sessionId)?.delete(msg.blockId)
+        const list = s.blocks[msg.sessionId]
+        if (list) set({ blocks: { ...s.blocks, [msg.sessionId]: list.filter((b) => b.id !== msg.blockId) } })
         break
       }
       case 'block.upsert': {

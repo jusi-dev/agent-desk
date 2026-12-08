@@ -6,6 +6,8 @@ export interface SessionSink {
   delta(blockId: string, delta: string): void
   /** Update session metadata (providerSessionId, model, status …). */
   patch(patch: Partial<Session>): void
+  /** Drop a block again, e.g. a reasoning step that ended without any visible text. */
+  remove(blockId: string): void
   /** Ask the user for an approval. Resolves with the user's decision. */
   askApproval(req: { requestId: string; title: string; detail: string; canAllowSession: boolean }): Promise<ApprovalDecision>
   /** Attach the provider's rewind marker to the user message of the current turn. */
@@ -23,6 +25,8 @@ export interface McpSpec {
 export interface AgentProvider {
   /** Per-session extra MCP servers (e.g. the shared browser); called when a process starts. */
   extraMcp?: (session: Session) => Promise<Record<string, McpSpec>>
+  /** MCP servers only this session may see (e.g. the design tools); never written to global config. */
+  scopedMcp?: (session: Session) => Promise<Record<string, McpSpec>>
   readonly id: Provider
   status(): Promise<ProviderStatus>
   /** Send a user prompt and stream events until the turn finishes. */

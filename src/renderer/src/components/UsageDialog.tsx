@@ -37,21 +37,35 @@ export function UsageBars({ u }: { u: ProviderUsage }) {
 
 /** Compact gauges in the sidebar; refreshes every 5 minutes and on provider events. */
 export function UsageMini() {
-  const { client, usage, setDialog, connection } = useStore()
+  const { client, usage, accountUsage, sessions, activeId, setDialog, connection } = useStore()
+  // Claude: the account of the open chat (Codex chats show the default account).
+  const active = sessions.find((s) => s.id === activeId)
+  const claudeAccount = active?.provider === 'claude' ? (active.accountId ?? 'default') : 'default'
+  const claude = accountUsage[claudeAccount] ?? (claudeAccount === 'default' ? usage.claude : undefined)
+  const claudeLabel = claudeAccount !== 'default' || Object.keys(accountUsage).length > 1 ? (accountUsage[claudeAccount]?.accountLabel ?? '') : ''
   useEffect(() => {
     if (connection !== 'open') return
     client?.send({ t: 'usage.get' })
     const id = setInterval(() => client?.send({ t: 'usage.get' }), 5 * 60_000)
     return () => clearInterval(id)
   }, [client, connection])
-  const rows = (['claude', 'codex'] as Provider[]).map((p) => ({ p, u: usage[p] }))
+  // Opened a chat on an account without numbers yet: fetch now instead of waiting for the next round.
+  const known = !!accountUsage[claudeAccount] || Object.keys(accountUsage).length === 0
+  useEffect(() => {
+    if (connection === 'open' && !known) client?.send({ t: 'usage.get' })
+  }, [client, connection, claudeAccount, known])
+  const rows: { p: Provider; u?: ProviderUsage; label: string }[] = [
+    { p: 'claude', u: claude, label: claudeLabel },
+    { p: 'codex', u: usage.codex, label: '' }
+  ]
   return (
     <div className="usage-mini" onClick={() => setDialog('usage')} title="Kontingent anzeigen">
-      {rows.map(({ p, u }) => {
+      {rows.map(({ p, u, label }) => {
         const worst = u?.windows.reduce<ProviderUsage['windows'][number] | null>((a, w) => (!a || w.usedPercent > a.usedPercent ? w : a), null)
         return (
-          <div key={p} className="um-row">
+          <div key={p} className="um-row" title={label ? `Claude-Konto „${label}“ (Konto der offenen Session)` : undefined}>
             <ProviderLogo provider={p} size={12} />
+            {label && <span className="um-label">{label}</span>}
             <div className="bar">
               <div className={`fill ${worst?.status ?? 'ok'}`} style={{ width: `${Math.min(100, worst?.usedPercent ?? 0)}%` }} />
             </div>
@@ -87,7 +101,7 @@ export function UsageDialog() {
             <section key={p} className="usage-section">
               <div className="row">
                 <ProviderLogo provider={p} size={16} />
-                <strong>{p === 'claude' ? 'Claude' : 'Codex'}</strong>
+                <strong>{p === 'codex' ? 'Codex' : extraClaude.length && u?.accountLabel ? `Claude · ${u.accountLabel}` : 'Claude'}</strong>
                 {u?.plan && <span className="chip">{u.plan}</span>}
                 <span className="dim small grow right">{u ? new Date(u.updatedAt).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' }) : '…'}</span>
               </div>

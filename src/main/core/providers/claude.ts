@@ -1,4 +1,4 @@
-import { query, type Options, type Query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import { query, type ModelInfo, type Options, type Query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +8,7 @@ import { BROWSER_GUIDE, type Attachment, type Block, type ModelOption, type Prov
 import { type AgentProvider, type McpSpec, type SessionSink, ResumeFailedError, newId } from './types'
 import { findBin } from '../env'
 import { accountLabel, configDirFor, envForAccount, readOAuth } from '../accounts'
+import { neutralCwd } from '../plugins'
 
 const exec = promisify(execFile)
 
@@ -56,6 +57,13 @@ function summarizeToolInput(name: string, input: Record<string, unknown>): strin
       return j.length > 160 ? j.slice(0, 160) + '…' : j
     }
   }
+}
+
+/** Long tool output keeps its start and, more importantly for commands, its end (where errors land). */
+function clip(text: string, max = 20000): string {
+  if (text.length <= max) return text
+  const head = Math.round(max * 0.25)
+  return `${text.slice(0, head)}\n\n… ${(text.length - max).toLocaleString('de-CH')} Zeichen ausgelassen …\n\n${text.slice(-(max - head))}`
 }
 
 function toolResultText(content: unknown): string {
@@ -108,6 +116,8 @@ interface Live {
   turnActive: boolean
   textBlock: Extract<Block, { kind: 'assistant' }> | null
   thinkBlock: Extract<Block, { kind: 'thinking' }> | null
+  /** Content block index of thinkBlock in the current message (to end it on content_block_stop). */
+  thinkIndex: number
   tools: Map<string, Extract<Block, { kind: 'tool' }>>
   tasks: Map<string, string> // taskId -> block id
   taskInfo: Map<string, TaskInfo>
@@ -129,8 +139,9 @@ export class ClaudeProvider implements AgentProvider {
   readonly id = 'claude' as const
   private live = new Map<string, Live>()
   extraMcp?: (session: Session) => Promise<Record<string, McpSpec>>
-  private usageWindows = new Map<string, UsageWindow>()
-  private usageUpdatedAt = 0
+  scopedMcp?: (session: Session) => Promise<Record<string, McpSpec>>
+  /** Rate-limit windows from the CLI's own events, per account: the fallback when the usage endpoint fails. */
+  private usageEvents = new Map<string, { at: number; windows: Map<string, UsageWindow> }>()
   private usageCache = new Map<string, { at: number; usage: ProviderUsage }>()
   onUsage: (u: ProviderUsage) => void = () => {}
 
@@ -138,42 +149,63 @@ export class ClaudeProvider implements AgentProvider {
     return findBin('claude', process.env.AGENT_DESK_CLAUDE_BIN) ?? undefined
   }
 
-  private modelCache: { at: number; list: ModelOption[] } | null = null
+  private modelCache = new Map<string, { at: number; list: ModelOption[] }>()
+  private modelLoads = new Map<string, Promise<ModelOption[]>>()
 
-  /** Models as Claude Code itself offers them right now (same list as its /model picker). */
-  async models(force = false): Promise<ModelOption[]> {
-    if (!force && this.modelCache && Date.now() - this.modelCache.at < 10 * 60_000) return this.modelCache.list
-    const efforts = ['low', 'medium', 'high', 'xhigh', 'max']
-    // Reuse a running session process when there is one; otherwise start a throwaway one.
-    let q: Query | undefined = [...this.live.values()][0]?.q
-    let temp: { inbox: Inbox; abort: AbortController } | null = null
-    if (!q) {
-      const inbox = new Inbox()
-      const abort = new AbortController()
-      q = query({ prompt: inbox, options: { cwd: homedir(), pathToClaudeCodeExecutable: this.executable(), abortController: abort, env: { ...envForAccount(undefined) } } })
-      temp = { inbox, abort }
+  /** Models as Claude Code offers them to this account right now (same list as its /model picker). */
+  async models(force = false, accountId = 'default'): Promise<ModelOption[]> {
+    const cached = this.modelCache.get(accountId)
+    if (!force && cached && Date.now() - cached.at < 10 * 60_000) return cached.list
+    let load = this.modelLoads.get(accountId)
+    if (!load) {
+      load = this.loadModels(accountId).finally(() => this.modelLoads.delete(accountId))
+      this.modelLoads.set(accountId, load)
     }
+    return load
+  }
+
+  /**
+   * Asks a short-lived process: a running session answers with the list from when it started
+   * (the SDK caches it at initialisation), and it may belong to another account.
+   */
+  private async loadModels(accountId: string): Promise<ModelOption[]> {
+    const fallbackEfforts = ['low', 'medium', 'high', 'xhigh', 'max']
+    const inbox = new Inbox()
+    const abort = new AbortController()
+    const q = query({
+      prompt: inbox,
+      options: {
+        cwd: neutralCwd(),
+        settingSources: ['user'],
+        pathToClaudeCodeExecutable: this.executable(),
+        abortController: abort,
+        env: { ...envForAccount(accountId === 'default' ? undefined : accountId) }
+      }
+    })
     try {
       const raw = await Promise.race([q.supportedModels(), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 20000))])
+      const efforts = (m: ModelInfo): string[] => (m.supportsEffort === false ? [] : m.supportedEffortLevels?.length ? m.supportedEffortLevels : fallbackEfforts)
+      // The default row is called "Default"; name it after the model it resolves to instead.
+      const defaultName = (m: ModelInfo): string =>
+        raw.find((x) => x.value !== 'default' && x.resolvedModel && x.resolvedModel === m.resolvedModel)?.displayName ?? m.resolvedModel ?? m.displayName.replace(/\s*\(recommended\)/i, '')
       const list: ModelOption[] = raw.map((m) => ({
         id: m.value === 'default' ? '' : m.value,
-        label: m.value === 'default' ? `Standard (${m.displayName.replace(/\s*\(recommended\)/i, '')} → ${m.resolvedModel ?? ''})` : m.displayName,
+        label: m.value === 'default' ? `Standard (${defaultName(m)})` : m.displayName,
         description: m.value === 'default' ? undefined : m.resolvedModel && m.resolvedModel !== m.value ? m.resolvedModel : undefined,
-        efforts,
+        resolved: m.resolvedModel,
+        efforts: efforts(m),
         isDefault: m.value === 'default'
       }))
-      if (!list.some((m) => m.isDefault)) list.unshift({ id: '', label: 'Standard (Claude Code Einstellung)', efforts, isDefault: true })
-      this.modelCache = { at: Date.now(), list }
+      if (!list.some((m) => m.isDefault)) list.unshift({ id: '', label: 'Standard (Claude Code Einstellung)', efforts: fallbackEfforts, isDefault: true })
+      this.modelCache.set(accountId, { at: Date.now(), list })
       return list
     } catch (e) {
       console.warn('[claude] supportedModels failed', (e as Error).message)
-      return this.modelCache?.list ?? [{ id: '', label: 'Standard (Claude Code Einstellung)', efforts, isDefault: true }]
+      return this.modelCache.get(accountId)?.list ?? [{ id: '', label: 'Standard (Claude Code Einstellung)', efforts: fallbackEfforts, isDefault: true }]
     } finally {
-      if (temp) {
-        temp.inbox.close()
-        q.close()
-        temp.abort.abort()
-      }
+      inbox.close()
+      q.close()
+      abort.abort()
     }
   }
 
@@ -181,13 +213,14 @@ export class ClaudeProvider implements AgentProvider {
     const cached = this.usageCache.get(accountId)
     if (!force && cached && Date.now() - cached.at < 60_000) return cached.usage
     const label = accountLabel(accountId)
+    const events = this.usageEvents.get(accountId)
     const fallback = (note: string): ProviderUsage => ({
       provider: 'claude',
       accountId,
       accountLabel: label,
-      windows: accountId === 'default' ? [...this.usageWindows.values()] : [],
-      updatedAt: this.usageUpdatedAt || Date.now(),
-      note: accountId === 'default' && this.usageWindows.size ? undefined : note
+      windows: events ? [...events.windows.values()] : [],
+      updatedAt: events?.at || Date.now(),
+      note: events?.windows.size ? undefined : note
     })
     const creds = await readClaudeOAuth(accountId)
     if (!creds) return fallback('Kein OAuth-Login gefunden. Nach dem ersten Prompt werden Rate-Limit-Events angezeigt.')
@@ -244,6 +277,7 @@ export class ClaudeProvider implements AgentProvider {
   // ------------------------------------------------------------- lifecycle
   private async start(session: Session, sink: SessionSink): Promise<Live> {
     const extra = this.extraMcp ? await this.extraMcp(session) : {}
+    const servers = { ...extra, ...(this.scopedMcp ? await this.scopedMcp(session) : {}) }
     const abort = new AbortController()
     const inbox = new Inbox()
     const live: Live = {
@@ -255,6 +289,7 @@ export class ClaudeProvider implements AgentProvider {
       turnActive: false,
       textBlock: null,
       thinkBlock: null,
+      thinkIndex: -1,
       tools: new Map(),
       tasks: new Map(),
       taskInfo: new Map(),
@@ -269,14 +304,15 @@ export class ClaudeProvider implements AgentProvider {
       permissionMode: (session.permissionMode as Options['permissionMode']) || 'default',
       allowDangerouslySkipPermissions: session.permissionMode === 'bypassPermissions' ? true : undefined,
       resume: session.providerSessionId,
-      forkSession: session.pendingFork ? true : undefined,
-      resumeSessionAt: session.resumeAt || undefined,
+      // Both only work together with resume; without it the CLI exits ("--resume-session-at requires --resume").
+      forkSession: session.providerSessionId && session.pendingFork ? true : undefined,
+      resumeSessionAt: (session.providerSessionId && session.resumeAt) || undefined,
       model: session.model || undefined,
       effort: (session.effort as Options['effort']) || undefined,
       settingSources: ['user', 'project', 'local'],
       systemPrompt: { type: 'preset', preset: 'claude_code', append: Object.keys(extra).length ? BROWSER_GUIDE : undefined },
       env: { ...envForAccount(session.accountId), CLAUDE_CODE_ENABLE_ASK_USER_QUESTION_TOOL: '1' },
-      mcpServers: Object.keys(extra).length ? Object.fromEntries(Object.entries(extra).map(([k, v]) => [k, { type: 'stdio' as const, command: v.command, args: v.args, env: v.env }])) : undefined,
+      mcpServers: Object.keys(servers).length ? Object.fromEntries(Object.entries(servers).map(([k, v]) => [k, { type: 'stdio' as const, command: v.command, args: v.args, env: v.env }])) : undefined,
       canUseTool: async (toolName, input, { signal }) => {
         if (signal.aborted) return { behavior: 'deny', message: 'interrupted' }
         if (toolName === 'AskUserQuestion') {
@@ -325,9 +361,21 @@ export class ClaudeProvider implements AgentProvider {
 
   private finishStreaming(live: Live): void {
     if (live.textBlock?.streaming) live.sink.upsert({ ...live.textBlock, streaming: false })
-    if (live.thinkBlock?.streaming) live.sink.upsert({ ...live.thinkBlock, streaming: false })
+    this.finishThinking(live)
     live.textBlock = null
+  }
+
+  /**
+   * Ends the current reasoning step. Claude often sends a step without text (only its signature) right before
+   * the one with the text: that one shows "Denkt nach…" while it runs and is dropped afterwards.
+   */
+  private finishThinking(live: Live): void {
+    const b = live.thinkBlock
     live.thinkBlock = null
+    live.thinkIndex = -1
+    if (!b) return
+    if (!b.text.trim()) live.sink.remove(b.id)
+    else if (b.streaming) live.sink.upsert({ ...b, streaming: false })
   }
 
   /** Reads the SDK stream for the whole process lifetime. */
@@ -419,7 +467,9 @@ export class ClaudeProvider implements AgentProvider {
                 live.textBlock = { kind: 'assistant', id: newId(), ts: Date.now(), text: '', streaming: true }
                 sink().upsert(live.textBlock)
               } else if (cb.type === 'thinking') {
+                this.finishThinking(live)
                 live.thinkBlock = { kind: 'thinking', id: newId(), ts: Date.now(), text: '', streaming: true }
+                live.thinkIndex = ev.index
                 sink().upsert(live.thinkBlock)
               }
             } else if (ev.type === 'content_block_delta') {
@@ -431,6 +481,8 @@ export class ClaudeProvider implements AgentProvider {
                 live.thinkBlock.text += d.thinking
                 sink().delta(live.thinkBlock.id, d.thinking)
               }
+            } else if (ev.type === 'content_block_stop' && ev.index === live.thinkIndex) {
+              this.finishThinking(live)
             } else if (ev.type === 'message_stop') {
               this.finishStreaming(live)
             }
@@ -476,7 +528,7 @@ export class ClaudeProvider implements AgentProvider {
                   if (b) {
                     const out = toolResultText(c.content)
                     const bg = b.background && /background|task id|läuft im hintergrund/i.test(out)
-                    const done: typeof b = { ...b, output: out.slice(0, 20000), status: c.is_error ? 'error' : bg ? 'running' : 'done' }
+                    const done: typeof b = { ...b, output: clip(out), status: c.is_error ? 'error' : bg ? 'running' : 'done' }
                     live.tools.set(c.tool_use_id, done)
                     sink().upsert(done)
                   }
@@ -488,14 +540,17 @@ export class ClaudeProvider implements AgentProvider {
           case 'rate_limit_event': {
             const info = msg.rate_limit_info
             const key = info.rateLimitType ?? 'session'
-            this.usageWindows.set(key, {
+            let events = this.usageEvents.get(live.accountId)
+            if (!events) this.usageEvents.set(live.accountId, (events = { at: 0, windows: new Map() }))
+            events.windows.set(key, {
               label: key === 'five_hour' ? '5-Stunden-Fenster' : key === 'seven_day' ? '7-Tage-Fenster' : key,
               usedPercent: Math.round((info.utilization ?? 0) * 100),
               resetsAt: info.resetsAt ? info.resetsAt * 1000 : undefined,
               status: info.status === 'rejected' ? 'rejected' : info.status === 'allowed_warning' ? 'warning' : 'ok'
             })
-            this.usageUpdatedAt = Date.now()
-            void this.usage(true).then((u) => this.onUsage(u))
+            events.at = Date.now()
+            // Refresh the account this process runs under (not the default one), at most every 10 s.
+            if (Date.now() - (this.usageCache.get(live.accountId)?.at ?? 0) > 10_000) void this.usage(true, live.accountId).then((u) => this.onUsage(u))
             break
           }
           case 'result': {
@@ -561,8 +616,11 @@ export class ClaudeProvider implements AgentProvider {
     type Part = { type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'; data: string } }
     const parts: Part[] = []
     const files = attachments.filter((a) => !a.isImage)
+    const images = attachments.filter((a) => a.isImage)
     let body = text
     if (files.length) body += `\n\nAngehängte Dateien (lokal lesbar):\n${files.map((f) => `- ${f.path}`).join('\n')}`
+    // The model sees the images below; the paths let it use the files too (e.g. copy one into a design).
+    if (images.length) body += `\n\nAngehängte Bilder, auch als Datei vorhanden:\n${images.map((f) => `- ${f.path}`).join('\n')}`
     if (body.trim()) parts.push({ type: 'text', text: body })
     for (const a of attachments.filter((x) => x.isImage)) {
       try {

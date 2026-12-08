@@ -10,7 +10,9 @@ const KEYS: Record<string, number> = { Enter: 13, Backspace: 8, Tab: 9, Escape: 
  * pointer and keyboard events sent back. Works identically on the phone.
  */
 export function BrowserView({ visible }: { visible: boolean }) {
-  const { client, browser, browserFrame, isDesktop } = useStore()
+  const { client, browser, browserFrame, isDesktop: desktop, popout } = useStore()
+  // The native browser view lives in the main window; pop-out windows show it as a live image like phones do.
+  const isDesktop = desktop && !popout
   const stage = useRef<HTMLDivElement>(null)
 
   // Desktop: the native web view is positioned by the main process over this placeholder.

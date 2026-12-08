@@ -25,7 +25,7 @@ export function DiffView({ session }: { session: Session }) {
   const askAgent = (text: string) => {
     const cur = drafts[session.id] ?? ''
     setDraft(session.id, `${cur ? cur + '\n' : ''}${text}`)
-    setTab('chat')
+    setTab(session.id, 'chat')
   }
   const d = diffs[session.id]
   const [selected, setSelected] = useState<string | null>(null)

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { BookMarked, ChevronDown, Globe, Shield, Sparkles, UserRound } from 'lucide-react'
-import { PERMISSION_MODES, type Session } from '@shared/protocol'
+import { PERMISSION_MODES, findModel, type Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
+import { ModSlot } from '../lib/mods'
 
 const EFFORT_LABEL: Record<string, string> = { minimal: 'Minimal', low: 'Niedrig', medium: 'Mittel', high: 'Hoch', xhigh: 'Sehr hoch', max: 'Max' }
 
@@ -25,19 +26,22 @@ function Popover({ open, onClose, children, align }: { open: boolean; onClose: (
 
 /** The row under the composer: model + effort slider, permission mode, context usage. */
 export function ComposerBar({ session }: { session: Session }) {
-  const { client, models, accounts, accountUsage, setDialog } = useStore()
+  const { client, models, claudeModels, accounts, accountUsage, setDialog } = useStore()
   const [open, setOpen] = useState<'model' | 'perm' | 'account' | null>(null)
   useEffect(() => {
     if (session.provider === 'claude' && accounts.length === 0) client?.send({ t: 'accounts.list' })
   }, [client, session.provider, accounts.length])
-  const account = accounts.find((a) => a.id === (session.accountId ?? 'default'))
+  const acct = session.accountId ?? 'default'
+  const account = accounts.find((a) => a.id === acct)
+  const claudeList = session.provider === 'claude' ? claudeModels[acct] : undefined
   useEffect(() => {
-    if (!models) client?.send({ t: 'models.list' })
-  }, [client, models])
+    if (!models || (session.provider === 'claude' && !claudeList)) client?.send({ t: 'models.list', accountId: session.provider === 'claude' ? acct : undefined })
+  }, [client, models, claudeList, session.provider, acct])
 
-  const list = models?.[session.provider] ?? []
-  const current = list.find((m) => m.id === (session.model ?? '')) ?? list.find((m) => m.isDefault)
-  const efforts = current?.efforts ?? []
+  const list = (session.provider === 'claude' ? (claudeList ?? models?.claude) : models?.codex) ?? []
+  // An explicit model the list doesn't (or no longer) offer still shows under its own id, not as "Standard".
+  const current = findModel(list, session.model)
+  const efforts = (current ?? findModel(list))?.efforts ?? []
   const effortIdx = Math.max(0, efforts.indexOf(session.effort ?? ''))
   const modes = PERMISSION_MODES[session.provider]
   const mode = modes.find((m) => m.id === session.permissionMode) ?? modes[0]
@@ -52,8 +56,9 @@ export function ComposerBar({ session }: { session: Session }) {
       <div className="cb-item">
         <button
           className="cb-btn"
+          data-picker="model"
           onClick={() => {
-            if (open !== 'model') client?.send({ t: 'models.list', force: true })
+            if (open !== 'model') client?.send({ t: 'models.list', force: true, accountId: session.provider === 'claude' ? acct : undefined })
             setOpen(open === 'model' ? null : 'model')
           }}
         >
@@ -66,7 +71,7 @@ export function ComposerBar({ session }: { session: Session }) {
           <div className="pop-title">Modell</div>
           <div className="pop-list">
             {list.map((m) => (
-              <button key={m.id} className={`pop-row ${m.id === (session.model ?? '') ? 'active' : ''}`} onClick={() => settings({ model: m.id, effort: '' })}>
+              <button key={m.id} className={`pop-row ${m === current ? 'active' : ''}`} onClick={() => settings({ model: m.id, effort: '' })}>
                 <span className="pop-main">{m.label}</span>
                 {m.description && <span className="pop-desc">{m.description}</span>}
               </button>
@@ -108,6 +113,7 @@ export function ComposerBar({ session }: { session: Session }) {
         <div className="cb-item">
           <button
             className="cb-btn"
+            data-picker="account"
             onClick={() => {
               if (open !== 'account') client?.send({ t: 'accounts.list' })
               setOpen(open === 'account' ? null : 'account')
@@ -147,7 +153,7 @@ export function ComposerBar({ session }: { session: Session }) {
         </div>
       )}
       <div className="cb-item">
-        <button className={`cb-btn ${mode.danger ? 'danger' : ''}`} onClick={() => setOpen(open === 'perm' ? null : 'perm')}>
+        <button className={`cb-btn ${mode.danger ? 'danger' : ''}`} data-picker="permission" onClick={() => setOpen(open === 'perm' ? null : 'perm')}>
           <Shield size={13} />
           <span>{mode.label}</span>
           <ChevronDown size={12} />
@@ -174,6 +180,7 @@ export function ComposerBar({ session }: { session: Session }) {
       <button className="cb-btn" title="Prompt-Bibliothek" onClick={() => useStore.getState().setDialog('prompts')}>
         <BookMarked size={13} />
       </button>
+      <ModSlot name="composer-bar" ctx={{ session }} />
       <span className="grow" />
       {pct !== null && ctx && (
         <span className={`ctx ${pct >= 90 ? 'rejected' : pct >= 70 ? 'warning' : ''}`} title={`${ctx.used.toLocaleString('de-CH')} von ${ctx.window.toLocaleString('de-CH')} Tokens im Kontext`}>

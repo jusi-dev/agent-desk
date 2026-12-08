@@ -328,9 +328,17 @@ export interface ModelOption {
   id: string
   label: string
   description?: string
+  /** Claude: wire id an alias row resolves to (e.g. opus → claude-opus-…), to match ids stored on sessions. */
+  resolved?: string
   efforts: string[]
   defaultEffort?: string
   isDefault?: boolean
+}
+
+/** The row for a model id: exact match, else the alias row resolving to it; no id means the default row. */
+export function findModel(list: ModelOption[], id?: string): ModelOption | undefined {
+  if (!id) return list.find((m) => m.isDefault)
+  return list.find((m) => m.id === id) ?? list.find((m) => !m.isDefault && m.resolved === id)
 }
 
 export interface PermissionModeOption {
@@ -398,6 +406,59 @@ export interface UsageStats {
 
 /** Instruction both agents get so they use the embedded browser instead of launching their own. */
 export const BROWSER_GUIDE = 'Agent Desk stellt dir einen eingebetteten Browser bereit (MCP-Server agent_desk_browser mit Tools wie browser_navigate, browser_snapshot, browser_click, browser_type, browser_fill_form, browser_press_key, browser_tabs, browser_take_screenshot, browser_wait_for, browser_evaluate, browser_navigate_back). Wenn der Benutzer etwas im Browser, auf einer Webseite oder online erledigt haben will, benutze ausschliesslich diese Tools; die Seiten sind für den Benutzer live im Browser-Panel sichtbar und Logins bleiben erhalten. Starte niemals einen eigenen Browser, installiere kein Playwright, Puppeteer oder Chrome und verwende keine Skripte dafür. Öffne mit browser_tabs bei Bedarf einen neuen Tab, statt den aktuellen Tab des Benutzers zu übernehmen.'
+
+/** Window parts outside the web page that the own design can change (CSS variables, desktop app only). */
+export interface WindowStyle {
+  /** Classic design: window colour behind the page (visible while resizing). */
+  background?: string
+  /** Liquid Glass tint as #RRGGBBAA. */
+  glassTint?: string
+  /** Liquid Glass material, e.g. 'regular', 'clear', 'sidebar'. */
+  glassVariant?: string
+  /** Position of the macOS window buttons. */
+  trafficLights?: { x: number; y: number }
+}
+
+/** A mod file of a design and whether the user has it switched on. */
+export interface ModInfo {
+  file: string
+  enabled: boolean
+  /** Its first comment line, describing what it does. */
+  summary?: string
+}
+
+/** One of the user's own designs (a folder under ~/.agent-desk/designs, see main/core/look.ts). */
+export interface DesignInfo {
+  /** Folder name, also the id. */
+  slug: string
+  name: string
+  /** Mod files in its mods/ folder, each with its own switch. */
+  mods: ModInfo[]
+  /** Changes with the thumbnail (preview.jpg); undefined while there is none. */
+  preview?: number
+  updatedAt: number
+}
+
+/** The user's own designs and which one the app shows. */
+export interface LookInfo {
+  /** Folder that holds all designs. */
+  root: string
+  designs: DesignInfo[]
+  /** The design loaded in the app (null while there is none). */
+  active: string | null
+  /** Folder of the active design. */
+  dir: string | null
+  /** Load the active design and its mods (switch: Designs dialog or ⌘⇧L). */
+  enabled: boolean
+  /** Changes with every edit of the active design's theme.css or assets, so clients reload the stylesheet. */
+  version: number
+  /** Mods of the active design that are switched on, i.e. what clients load (see lib/mod-api.ts). */
+  mods: string[]
+  /** Run the mods (own switch). */
+  modsEnabled: boolean
+  /** Changes with every edit in the active design's mods/, so clients reload them. */
+  modsVersion: number
+}
 
 export interface BrowserStatus {
   running: boolean
@@ -490,7 +551,8 @@ export type ClientMessage =
   | { t: 'session.fork'; req: string; input: ForkSessionInput }
   | { t: 'session.rewind'; sessionId: string; blockId: string; restoreFiles: boolean }
   | { t: 'session.archive'; id: string; archived: boolean }
-  | { t: 'models.list'; force?: boolean }
+  /** `accountId`: Claude account whose model list is wanted (default account when omitted). */
+  | { t: 'models.list'; force?: boolean; accountId?: string }
   | { t: 'prompt'; sessionId: string; text: string; attachments?: { name: string; mime: string; data: string }[] }
   | { t: 'commands.list'; sessionId: string }
   | { t: 'search'; query: string }
@@ -528,6 +590,18 @@ export type ClientMessage =
   | { t: 'accounts.remove'; id: string }
   | { t: 'accounts.login'; id: string; sessionId: string }
   | { t: 'session.account'; id: string; accountId: string | null }
+  /** `design`: make that design the active one. */
+  | { t: 'look.set'; enabled?: boolean; mods?: boolean; design?: string }
+  /** Opens (or creates) the chat that works on a design (default: the active one; creates a first design if needed). */
+  | { t: 'look.session'; req: string; provider: Provider; design?: string }
+  | { t: 'look.reveal'; design?: string }
+  /** New design, empty or as a copy of `from` ("save as"); it becomes the active one. */
+  | { t: 'design.create'; req: string; name: string; from?: string }
+  | { t: 'design.rename'; req: string; slug: string; name: string }
+  /** Moves the design to the Trash and archives its chats. */
+  | { t: 'design.delete'; req: string; slug: string }
+  /** Switches one mod of a design on or off (the file stays). */
+  | { t: 'mod.set'; design: string; file: string; enabled: boolean }
 
 // ---- server -> client -------------------------------------------------------
 export type ServerMessage =
@@ -542,6 +616,7 @@ export type ServerMessage =
   | { t: 'session.blocks'; sessionId: string; blocks: Block[] }
   | { t: 'block.upsert'; sessionId: string; block: Block }
   | { t: 'block.delta'; sessionId: string; blockId: string; delta: string }
+  | { t: 'block.remove'; sessionId: string; blockId: string }
   | { t: 'diff'; sessionId: string; files: DiffFile[]; error?: string }
   | { t: 'term.data'; sessionId: string; data: string }
   | { t: 'term.exit'; sessionId: string }
@@ -549,7 +624,8 @@ export type ServerMessage =
   | { t: 'fs.list'; path: string; dirs: string[]; isGitRepo: boolean; error?: string }
   | { t: 'remote.info'; info: RemoteInfo }
   | { t: 'providers.status'; statuses: ProviderStatus[] }
-  | { t: 'models'; models: Record<Provider, ModelOption[]> }
+  /** `accountId`: the Claude account the claude list belongs to. */
+  | { t: 'models'; models: Record<Provider, ModelOption[]>; accountId?: string }
   | { t: 'usage'; usage: ProviderUsage[] }
   | { t: 'accounts'; accounts: AccountInfo[] }
   | { t: 'plugins.state'; state: PluginsState }
@@ -580,5 +656,7 @@ export type ServerMessage =
   | { t: 'browser.opened'; url: string }
   | { t: 'notify'; sessionId: string; title: string; body: string; kind: 'done' | 'approval' | 'error' }
   | { t: 'error'; message: string }
+  | { t: 'look'; look: LookInfo }
+  | { t: 'design.result'; req: string; ok: boolean; slug?: string; message?: string }
 
 export const DEFAULT_PORT = 47821

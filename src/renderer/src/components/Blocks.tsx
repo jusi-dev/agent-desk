@@ -4,6 +4,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Block } from '@shared/protocol'
 import { useStore } from '../lib/store'
+import { ModSlot } from '../lib/mods'
 
 /** Fenced code block with copy and "send to terminal" actions. */
 function CodePre(props: React.ComponentPropsWithoutRef<'pre'>) {
@@ -64,9 +65,12 @@ export const BlockView = memo(function BlockView({ block, sessionId }: { block: 
             </Markdown>
             {block.streaming && <span className="cursor" />}
           </div>
+          <ModSlot name="message" ctx={{ block, sessionId }} />
         </div>
       )
     case 'thinking':
+      // Older chats kept reasoning steps without any visible text: nothing to show once they are over.
+      if (!block.streaming && !block.text.trim()) return null
       return <Collapsible label="Denkt nach…" body={block.text} muted streaming={block.streaming} />
     case 'tool':
       return <ToolBlock block={block} sessionId={sessionId} />
@@ -158,6 +162,7 @@ function UserBlock({ block, sessionId }: { block: Extract<Block, { kind: 'user' 
       <div className="bubble">
         {block.text}
         {block.attachments && <Attachments items={block.attachments} />}
+        <ModSlot name="message" ctx={{ block, sessionId }} />
       </div>
     </div>
   )
@@ -191,15 +196,160 @@ const ICONS: Record<string, ReactNode> = {
   Plan: <ListChecks size={14} />
 }
 
-function ToolBlock({ block, sessionId }: { block: Extract<Block, { kind: 'tool' }>; sessionId: string }) {
+type ToolB = Extract<Block, { kind: 'tool' }>
+
+/** Codex runs every command through a login shell ("/bin/zsh -lc 'git status'"): show the command itself. */
+function unwrapShell(cmd: string): string {
+  const m = cmd.match(/^(?:\S*\/)?(?:ba|z)?sh\s+-l?c\s+(['"])([\s\S]*)\1\s*$/)
+  return m ? m[2] : cmd
+}
+
+const isCommand = (b: ToolB) => b.name === 'Bash'
+
+function CopyButton({ text }: { text: string }) {
+  const [done, setDone] = useState(false)
+  return (
+    <button
+      className="code-btn"
+      onClick={(e) => {
+        e.stopPropagation()
+        void navigator.clipboard.writeText(text).then(() => {
+          setDone(true)
+          setTimeout(() => setDone(false), 1200)
+        })
+      }}
+    >
+      {done ? <Check size={12} /> : <Copy size={12} />} {done ? 'Kopiert' : 'Kopieren'}
+    </button>
+  )
+}
+
+function Field({ label, value }: { label: string; value: unknown }) {
+  if (value == null || value === '' || value === false) return null
+  return (
+    <div className="tool-field">
+      <span className="tool-field-label">{label}</span>
+      <code>{typeof value === 'string' ? value : JSON.stringify(value)}</code>
+    </div>
+  )
+}
+
+/** Unified diff with coloured lines (Codex file changes). */
+function DiffText({ text }: { text: string }) {
+  return (
+    <pre className="tool-output diff">
+      {text.split('\n').map((l, i) => (
+        <span key={i} className={l.startsWith('+') && !l.startsWith('+++') ? 'add' : l.startsWith('-') && !l.startsWith('---') ? 'del' : l.startsWith('@@') ? 'hunk' : ''}>
+          {l}
+          {'\n'}
+        </span>
+      ))}
+    </pre>
+  )
+}
+
+/** What the tool was asked to do, readable instead of raw JSON. */
+function ToolInput({ block }: { block: ToolB }) {
+  const i = (block.input && typeof block.input === 'object' ? block.input : {}) as Record<string, unknown>
+  const s = (v: unknown) => (typeof v === 'string' ? v : '')
+  switch (block.name) {
+    case 'Bash': {
+      const cmd = s(i.command) || block.title
+      return (
+        <>
+          {s(i.description) && <div className="tool-desc">{s(i.description)}</div>}
+          <div className="tool-section-head">
+            <span>Befehl</span>
+            <CopyButton text={cmd} />
+          </div>
+          <pre className="tool-command">{cmd}</pre>
+          <Field label="Ordner" value={i.cwd} />
+          {typeof i.exitCode === 'number' && <Field label="Exit-Code" value={String(i.exitCode)} />}
+          {i.run_in_background === true && <div className="dim small">Läuft im Hintergrund</div>}
+        </>
+      )
+    }
+    case 'Edit':
+    case 'MultiEdit': {
+      // Codex file changes: the diff is the output.
+      if (Array.isArray(i.changes)) return <Field label="Dateien" value={(i.changes as { path: string; kind: string }[]).map((c) => `${c.kind === 'add' ? 'neu' : c.kind === 'delete' ? 'gelöscht' : 'geändert'}: ${c.path}`).join('\n')} />
+      const edits = Array.isArray(i.edits) ? (i.edits as Record<string, unknown>[]) : [i]
+      return (
+        <>
+          <Field label="Datei" value={i.file_path} />
+          {edits.map((e, n) => (
+            <div key={n} className="tool-edit">
+              {s(e.old_string) && <pre className="tool-output diff"><span className="del">{s(e.old_string)}</span></pre>}
+              {s(e.new_string) && <pre className="tool-output diff"><span className="add">{s(e.new_string)}</span></pre>}
+            </div>
+          ))}
+        </>
+      )
+    }
+    case 'Write':
+      return (
+        <>
+          <Field label="Datei" value={i.file_path} />
+          {s(i.content) && <pre className="tool-output">{s(i.content).slice(0, 8000)}{s(i.content).length > 8000 ? '\n…' : ''}</pre>}
+        </>
+      )
+    case 'Read':
+      return (
+        <>
+          <Field label="Datei" value={i.file_path ?? i.notebook_path} />
+          {(i.offset != null || i.limit != null) && <Field label="Zeilen" value={`ab ${i.offset ?? 1}${i.limit != null ? `, ${i.limit} Zeilen` : ''}`} />}
+        </>
+      )
+    case 'Grep':
+    case 'Glob':
+      return (
+        <>
+          <Field label="Muster" value={i.pattern} />
+          <Field label="In" value={i.path} />
+          <Field label="Dateien" value={i.glob ?? i.type} />
+        </>
+      )
+    case 'WebFetch':
+      return (
+        <>
+          <Field label="Adresse" value={i.url} />
+          <Field label="Frage" value={i.prompt} />
+        </>
+      )
+    case 'WebSearch':
+      return <Field label="Suche" value={i.query ?? block.title} />
+    case 'Agent':
+    case 'Task':
+      return (
+        <>
+          <Field label="Aufgabe" value={i.description} />
+          {s(i.prompt) && <pre className="tool-output">{s(i.prompt)}</pre>}
+        </>
+      )
+    default:
+      return Object.keys(i).length ? <pre className="tool-output">{JSON.stringify(i, null, 2)}</pre> : null
+  }
+}
+
+/** The last lines of a command's output, shown under it without opening the block (like Claude Code's CLI). */
+function outputTail(out: string, lines = 3): string {
+  const all = out.replace(/\s+$/, '').split('\n')
+  const tail = all.slice(-lines).map((l) => (l.length > 220 ? `${l.slice(0, 220)}…` : l))
+  return `${all.length > lines ? `… ${all.length - lines} Zeilen davor\n` : ''}${tail.join('\n')}`
+}
+
+function ToolBlock({ block, sessionId }: { block: ToolB; sessionId: string }) {
   const [open, setOpen] = useState(false)
   const client = useStore((s) => s.client)
+  const command = isCommand(block)
+  const title = command ? unwrapShell(block.title) : block.title
+  const diff = block.name === 'Edit' && !!block.output && /^(---|diff |@@)/m.test(block.output)
   return (
-    <div className={`tool ${block.status} ${block.background ? 'bg' : ''}`}>
-      <button className="tool-head" onClick={() => setOpen(!open)}>
+    <div className={`tool ${block.status} ${block.background ? 'bg' : ''} ${command ? 'cmd' : ''}`}>
+      <button className="tool-head" onClick={() => setOpen(!open)} title={block.title}>
         <span className="tool-icon">{ICONS[block.name] ?? <Wrench size={14} />}</span>
         <span className="tool-name">{block.name}</span>
-        <span className="tool-title">{block.title}</span>
+        <span className="tool-title">{title}</span>
         {block.background && block.status === 'running' && <span className="tool-bg">Hintergrund</span>}
         {block.activity && block.activity.length > 0 && block.status === 'running' && <span className="tool-bg">{block.activity.length} Schritte</span>}
         {block.taskId && block.status === 'running' && (
@@ -218,6 +368,11 @@ function ToolBlock({ block, sessionId }: { block: Extract<Block, { kind: 'tool' 
           {block.status === 'running' ? <span className="spinner" /> : block.status === 'error' ? <X size={13} /> : <Check size={13} />}
         </span>
       </button>
+      {!open && command && block.output?.trim() && (
+        <pre className={`tool-preview ${block.status === 'error' ? 'error' : ''}`} onClick={() => setOpen(true)} title="Klicken für die ganze Ausgabe">
+          {outputTail(block.output)}
+        </pre>
+      )}
       {open && (
         <div className="tool-body">
           {block.activity && block.activity.length > 0 && (
@@ -229,8 +384,12 @@ function ToolBlock({ block, sessionId }: { block: Extract<Block, { kind: 'tool' 
               ))}
             </div>
           )}
-          {block.input != null && block.name !== 'Bash' && <pre className="small">{JSON.stringify(block.input, null, 2)}</pre>}
-          {block.output ? <pre>{block.output}</pre> : <span className="dim small">Keine Ausgabe</span>}
+          <ToolInput block={block} />
+          <div className="tool-section-head">
+            <span>{diff ? 'Änderungen' : 'Ausgabe'}</span>
+            {block.output && <CopyButton text={block.output} />}
+          </div>
+          {block.output ? diff ? <DiffText text={block.output} /> : <pre className={`tool-output ${block.status === 'error' ? 'error' : ''}`}>{block.output}</pre> : <span className="dim small">{block.status === 'running' ? 'Läuft noch…' : 'Keine Ausgabe'}</span>}
         </div>
       )}
     </div>

@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { ChevronDown } from 'lucide-react'
-import type { Provider } from '@shared/protocol'
+import { findModel, type Provider } from '@shared/protocol'
 import { useStore } from '../lib/store'
 
 /** Compact model + effort selectors. Empty value means "provider default". */
@@ -23,14 +23,14 @@ export function ModelPicker({
   }, [client, models])
 
   const list = models?.[provider] ?? []
-  const current = list.find((m) => m.id === (model ?? '')) ?? list.find((m) => m.isDefault)
-  const efforts = current?.efforts ?? []
-  const unknownModel = model && !list.some((m) => m.id === model)
+  const current = findModel(list, model)
+  const efforts = (current ?? findModel(list))?.efforts ?? []
+  const unknownModel = model && !current
 
   return (
     <span className={`picker ${compact ? 'compact' : ''}`}>
       <label className="select">
-        <select value={model ?? ''} onChange={(e) => onChange({ model: e.target.value, effort: '' })} title="Modell">
+        <select value={current?.id ?? model ?? ''} onChange={(e) => onChange({ model: e.target.value, effort: '' })} title="Modell">
           {unknownModel && <option value={model}>{model}</option>}
           {list.map((m) => (
             <option key={m.id} value={m.id}>

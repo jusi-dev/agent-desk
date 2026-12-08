@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Archive, ArchiveRestore, Columns2, FolderOpen, Globe, TerminalSquare, GitBranch, GitFork, Menu, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
+import { AppWindow, Archive, ArchiveRestore, Columns2, FolderOpen, Globe, TerminalSquare, GitBranch, GitFork, Menu, MoreHorizontal, Pencil, SquareArrowDownLeft, Trash2, X } from 'lucide-react'
 import type { Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
 import { ChatView } from './ChatView'
@@ -10,9 +10,14 @@ import { TasksPanel, runningTasks } from './TasksPanel'
 import { GitHubPanel } from './GitHubPanel'
 import { ProviderBadge } from './icons'
 import { ForkDialog } from './ForkDialog'
+import { ModSlot } from '../lib/mods'
 
-export function SessionView({ session }: { session: Session }) {
-  const { tab, setTab, client, setSidebar, sidebarOpen, sidePanel, setSidePanel, terminalSlot } = useStore()
+/** One chat with its header and tabs; in split view each side is one of these. */
+export function SessionView({ session, split = false }: { session: Session; split?: boolean }) {
+  const { setTab, client, setSidebar, sidebarOpen, sidePanel, setSidePanel, terminalSlot, popout, activeId, select, closePane } = useStore()
+  const tab = useStore((s) => s.tabs[session.id] ?? 'chat')
+  const focused = activeId === session.id
+  const canPopout = !!window.agentDesk && !popout
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(session.title)
@@ -33,12 +38,21 @@ export function SessionView({ session }: { session: Session }) {
   }
 
   return (
-    <div className="session" onClick={() => menu && setMenu(false)}>
+    <div
+      className={`session ${split ? 'split-pane' : ''} ${split && focused ? 'focused' : ''}`}
+      data-provider={session.provider}
+      data-status={session.status}
+      onClick={() => menu && setMenu(false)}
+      // Split view: whatever the user touches decides which chat the terminal, menus and shortcuts act on.
+      onMouseDownCapture={() => split && !focused && select(session.id)}
+    >
       <header className="session-head">
         <div className="head-row">
-          <button className="icon" onClick={() => setSidebar(!sidebarOpen)} title="Sidebar">
-            <Menu size={17} />
-          </button>
+          {!popout && (
+            <button className="icon sidebar-toggle" onClick={() => setSidebar(!sidebarOpen)} title="Sidebar">
+              <Menu size={17} />
+            </button>
+          )}
           <ProviderBadge provider={session.provider} size={24} />
           {editing ? (
             <input className="input title-input" value={title} autoFocus onChange={(e) => setTitle(e.target.value)} onBlur={rename} onKeyDown={(e) => e.key === 'Enter' && rename()} />
@@ -56,6 +70,7 @@ export function SessionView({ session }: { session: Session }) {
               session.cwd.replace(/^\/Users\/[^/]+/, '~')
             )}
           </span>
+          <ModSlot name="session-head" ctx={{ session, focused }} />
           <span className={`status ${session.status}`}>{statusLabel(session.status)}</span>
           <button className={`icon ${sidePanel === 'terminal' ? 'on' : ''}`} title="Terminal rechts öffnen" onClick={() => setSidePanel(sidePanel === 'terminal' ? null : 'terminal')}>
             <TerminalSquare size={17} />
@@ -63,6 +78,11 @@ export function SessionView({ session }: { session: Session }) {
           <button className={`icon ${sidePanel === 'browser' ? 'on' : ''}`} title="Browser rechts öffnen" onClick={() => setSidePanel(sidePanel === 'browser' ? null : 'browser')}>
             <Globe size={17} />
           </button>
+          {popout && (
+            <button className="icon" title="Zurück ins Hauptfenster" onClick={() => window.agentDesk?.popin(session.id)}>
+              <SquareArrowDownLeft size={17} />
+            </button>
+          )}
           <div className="head-menu-wrap">
             <button className="icon" title="Mehr" onClick={(e) => (e.stopPropagation(), setMenu(!menu))}>
               <MoreHorizontal size={17} />
@@ -78,6 +98,11 @@ export function SessionView({ session }: { session: Session }) {
                 <button onClick={() => (setFork(true), setMenu(false))}>
                   <GitFork size={13} /> Forken…
                 </button>
+                {canPopout && (
+                  <button onClick={() => (void window.agentDesk?.popout(session.id), setMenu(false))}>
+                    <AppWindow size={13} /> In eigenem Fenster öffnen
+                  </button>
+                )}
                 <button onClick={() => (client?.send({ t: 'session.archive', id: session.id, archived: !session.archived }), setMenu(false))}>
                   {session.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />} {session.archived ? 'Wiederherstellen' : 'Archivieren'}
                 </button>
@@ -87,12 +112,17 @@ export function SessionView({ session }: { session: Session }) {
               </div>
             )}
           </div>
+          {split && (
+            <button className="icon" title="Diese Seite schliessen" onClick={() => closePane(session.id)}>
+              <X size={16} />
+            </button>
+          )}
         </div>
         <div className="head-row second">
           <nav className="tabs">
-            {(['chat', 'diff', 'terminal', 'tasks', 'github'] as const).map((t) => (
-              <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
-                {t === 'chat' ? 'Chat' : t === 'diff' ? 'Diff' : t === 'terminal' ? 'Terminal' : t === 'tasks' ? 'Tasks' : 'GitHub'}
+            {(['chat', 'diff', 'tasks', 'github'] as const).map((t) => (
+              <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(session.id, t)}>
+                {t === 'chat' ? 'Chat' : t === 'diff' ? 'Diff' : t === 'tasks' ? 'Tasks' : 'GitHub'}
                 {t === 'tasks' && runningTasks(session).length > 0 && <span className="tab-badge">{runningTasks(session).length}</span>}
               </button>
             ))}
@@ -148,9 +178,8 @@ export function SessionView({ session }: { session: Session }) {
         {tab === 'diff' && <DiffView session={session} />}
         {tab === 'tasks' && <TasksPanel session={session} />}
         {tab === 'github' && <GitHubPanel session={session} />}
-        {sidePanel === 'terminal' && terminalSlot
-          ? createPortal(<TerminalView session={session} visible={true} />, terminalSlot)
-          : <TerminalView session={session} visible={tab === 'terminal'} />}
+        {/* The terminal lives in the right-hand panel and follows the focused chat. */}
+        {sidePanel === 'terminal' && terminalSlot && focused && createPortal(<TerminalView session={session} visible={true} />, terminalSlot)}
       </div>
       {fork && <ForkDialog session={session} onClose={() => setFork(false)} />}
     </div>

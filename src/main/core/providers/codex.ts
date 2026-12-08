@@ -266,6 +266,7 @@ export class CodexProvider implements AgentProvider {
           ts,
           name: 'Bash',
           title: i.command,
+          input: { command: i.command, cwd: i.cwd, exitCode: i.exitCode },
           output: i.aggregatedOutput ?? undefined,
           status: i.status === 'inProgress' ? 'running' : i.status === 'completed' ? 'done' : 'error'
         }
@@ -279,6 +280,7 @@ export class CodexProvider implements AgentProvider {
           ts,
           name: 'Edit',
           title: files.join(', '),
+          input: { changes: i.changes.map((c) => ({ path: c.path, kind: c.kind.type })) },
           output: i.changes.map((c) => c.diff).join('\n'),
           status: i.status === 'inProgress' ? 'running' : i.status === 'completed' ? 'done' : 'error'
         }
@@ -291,6 +293,7 @@ export class CodexProvider implements AgentProvider {
           ts,
           name: `${i.server}/${i.tool}`,
           title: JSON.stringify(i.arguments).slice(0, 160),
+          input: i.arguments,
           output: i.result ? JSON.stringify(i.result).slice(0, 20000) : i.error ? JSON.stringify(i.error) : undefined,
           status: i.status === 'inProgress' ? 'running' : i.error ? 'error' : 'done'
         }
@@ -376,7 +379,7 @@ export class CodexProvider implements AgentProvider {
         const b = t.blocks.get(id)
         if (b && b.kind === 'tool') {
           const out = (b.output ?? '') + String(p.delta ?? '')
-          const nb: Block = { ...b, output: out.slice(-20000) }
+          const nb: Block = { ...b, output: out.length > 20000 ? `… (Anfang gekürzt)\n${out.slice(-20000)}` : out }
           t.blocks.set(id, nb)
           t.sink.upsert(nb)
         }
@@ -404,6 +407,12 @@ export class CodexProvider implements AgentProvider {
         } else if (item.type === 'reasoning') {
           const i = item as Extract<ThreadItem, { type: 'reasoning' }>
           const text = [...i.summary, ...i.content].join('\n') || t.textById.get(i.id) || ''
+          // A reasoning step without visible text only stood for "Denkt nach…" while it ran.
+          if (!text.trim()) {
+            t.blocks.delete(i.id)
+            t.sink.remove(i.id)
+            break
+          }
           const b: Block = { kind: 'thinking', id: i.id, ts, text, streaming: false }
           t.blocks.set(i.id, b)
           t.sink.upsert(b)
@@ -418,6 +427,14 @@ export class CodexProvider implements AgentProvider {
       }
       case 'turn/completed': {
         const turn = p.turn as Turn
+        // Reasoning steps that never completed (e.g. interrupted): keep the ones with text, drop the rest.
+        for (const [id, b] of t.blocks) {
+          if (b.kind !== 'thinking' || !b.streaming) continue
+          const text = t.textById.get(id) ?? b.text
+          if (text.trim()) t.sink.upsert({ ...b, text, streaming: false })
+          else t.sink.remove(id)
+          t.blocks.delete(id)
+        }
         t.sink.upsert({
           kind: 'result',
           id: newId(),
@@ -488,7 +505,9 @@ export class CodexProvider implements AgentProvider {
       st.sink = sink
       return st
     }
-    const common = { cwd: session.cwd, ...codexPolicy(session.permissionMode), model: session.model || null, developerInstructions: this.browserGuide }
+    const scoped = this.scopedMcp ? await this.scopedMcp(session) : {}
+    const config = Object.fromEntries(Object.entries(scoped).map(([name, spec]) => [`mcp_servers.${name}`, { command: spec.command, args: spec.args, env: spec.env }]))
+    const common = { cwd: session.cwd, ...codexPolicy(session.permissionMode), model: session.model || null, developerInstructions: this.browserGuide, ...(Object.keys(config).length ? { config } : {}) }
     let threadId: string
     if (session.providerSessionId) {
       try {
@@ -694,7 +713,10 @@ export class CodexProvider implements AgentProvider {
       body = m![2]
     }
     const files = attachments.filter((a) => !a.isImage)
+    const images = attachments.filter((a) => a.isImage)
     if (files.length) body += `\n\nAngehängte Dateien (lokal lesbar):\n${files.map((f) => `- ${f.path}`).join('\n')}`
+    // The model sees the images (localImage below); the paths let it use the files too (e.g. copy one into a design).
+    if (images.length) body += `\n\nAngehängte Bilder, auch als Datei vorhanden:\n${images.map((f) => `- ${f.path}`).join('\n')}`
     if (body.trim()) input.push({ type: 'text', text: body, text_elements: [] })
     for (const a of attachments.filter((x) => x.isImage)) input.push({ type: 'localImage', path: a.path })
     try {
@@ -717,8 +739,10 @@ export class CodexProvider implements AgentProvider {
   private modelCache: ModelOption[] | null = null
   private modelCacheAt = 0
   extraMcp?: (session: Session) => Promise<Record<string, McpSpec>>
+  /** Passed as thread config, so they stay with that thread (unlike extraMcp, which goes to config.toml). */
+  scopedMcp?: (session: Session) => Promise<Record<string, McpSpec>>
 
-  /** Codex has no per-thread MCP servers: register the browser globally in config.toml and reload. */
+  /** The shared browser is registered globally in config.toml and reloaded (scopedMcp uses the thread's own config). */
   private browserGuide: string | null = null
 
   private async syncExtraMcp(session: Session): Promise<void> {
@@ -872,7 +896,7 @@ export class CodexProvider implements AgentProvider {
   /** `thread/revert` drops the turn with this id and everything after it. */
   async rewind(session: Session, rewindTo: string | undefined, droppedUserTurns: number): Promise<boolean> {
     if (!session.providerSessionId) return true
-    const dummySink: SessionSink = { upsert: () => {}, delta: () => {}, patch: () => {}, askApproval: async () => 'deny', markTurn: () => {}, askQuestion: async () => null }
+    const dummySink: SessionSink = { upsert: () => {}, delta: () => {}, patch: () => {}, remove: () => {}, askApproval: async () => 'deny', markTurn: () => {}, askQuestion: async () => null }
     await this.ensureThread(session, dummySink)
     const threadId = this.bySession.get(session.id)!
     const errors: string[] = []

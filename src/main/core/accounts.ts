@@ -55,17 +55,14 @@ export async function readOAuth(configDir: string): Promise<Oauth | null> {
   const file = join(configDir, '.credentials.json')
   if (existsSync(file)) return parse(readFileSync(file, 'utf8'))
   if (process.platform !== 'darwin') return null
-  const names = configDir === DEFAULT_CLAUDE_DIR ? ['Claude Code-credentials'] : [`Claude Code-credentials-${createHash('sha256').update(configDir).digest('hex').slice(0, 8)}`, 'Claude Code-credentials']
-  for (const name of names) {
-    try {
-      const { stdout } = await exec('security', ['find-generic-password', '-s', name, '-w'])
-      const o = parse(stdout.trim())
-      if (o) return o
-    } catch {
-      /* try next */
-    }
+  // Only the dir's own entry: falling back to the default login showed that account's usage under another name.
+  const name = configDir === DEFAULT_CLAUDE_DIR ? 'Claude Code-credentials' : `Claude Code-credentials-${createHash('sha256').update(configDir).digest('hex').slice(0, 8)}`
+  try {
+    const { stdout } = await exec('security', ['find-generic-password', '-s', name, '-w'])
+    return parse(stdout.trim())
+  } catch {
+    return null
   }
-  return null
 }
 
 /**

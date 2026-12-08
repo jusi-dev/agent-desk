@@ -1,12 +1,33 @@
 import { useEffect, useRef } from 'react'
-import { Terminal } from '@xterm/xterm'
+import { Terminal, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import type { Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
+import { LOOK_EVENT } from '../lib/look'
+
+const ANSI = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const
+
+/** Colours and font from CSS variables (--term-*), so the own design reaches the terminal canvas too. */
+function termStyle(el: HTMLElement): { theme: ITheme; fontFamily: string; fontSize: number } {
+  const cs = getComputedStyle(el)
+  const v = (name: string) => cs.getPropertyValue(name).trim() || undefined
+  const theme: ITheme = {
+    background: v('--term-bg') ?? '#161513',
+    foreground: v('--term-fg'),
+    cursor: v('--term-cursor'),
+    cursorAccent: v('--term-cursor-accent'),
+    selectionBackground: v('--term-selection')
+  }
+  for (const c of ANSI) {
+    theme[c] = v(`--term-${c}`)
+    theme[`bright${c[0].toUpperCase()}${c.slice(1)}` as keyof ITheme] = v(`--term-bright-${c}`) as never
+  }
+  return { theme, fontFamily: v('--term-font') ?? 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: Number.parseFloat(v('--term-font-size') ?? '') || 13 }
+}
 
 /**
- * xterm.js bound to the session's PTY on the server. Kept mounted (hidden)
- * so the terminal state survives tab switches.
+ * xterm.js bound to the session's PTY on the server. The PTY outlives the view:
+ * when the panel opens again the server replays its scrollback.
  */
 export function TerminalView({ session, visible }: { session: Session; visible: boolean }) {
   const client = useStore((s) => s.client)
@@ -17,13 +38,7 @@ export function TerminalView({ session, visible }: { session: Session; visible: 
 
   useEffect(() => {
     if (!host.current || !client) return
-    const t = new Terminal({
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-      fontSize: 13,
-      cursorBlink: true,
-      theme: { background: '#161513' },
-      allowProposedApi: true
-    })
+    const t = new Terminal({ ...termStyle(host.current), cursorBlink: true, allowProposedApi: true })
     const f = new FitAddon()
     t.loadAddon(f)
     t.open(host.current)
@@ -38,7 +53,17 @@ export function TerminalView({ session, visible }: { session: Session; visible: 
     })
     const onData = t.onData((data) => client.send({ t: 'term.input', sessionId: session.id, data }))
     const onResize = t.onResize(({ cols, rows }) => client.send({ t: 'term.resize', sessionId: session.id, cols, rows }))
+    const restyle = () => {
+      if (!host.current) return
+      const st = termStyle(host.current)
+      t.options.theme = st.theme
+      t.options.fontFamily = st.fontFamily
+      t.options.fontSize = st.fontSize
+      fit.current?.fit()
+    }
+    window.addEventListener(LOOK_EVENT, restyle)
     return () => {
+      window.removeEventListener(LOOK_EVENT, restyle)
       off()
       onData.dispose()
       onResize.dispose()

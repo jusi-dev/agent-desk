@@ -21,6 +21,12 @@ export interface AppConfig {
   accounts: { id: string; label: string; configDir: string }[]
   /** Electron remote-debugging port (loopback) the agent browser proxy connects to. */
   browserPort?: number
+  /** Load the user's own theme.css (undefined = on). */
+  customLook?: boolean
+  /** Run the own design's mods (undefined = on). */
+  customMods?: boolean
+  /** Active own design (folder name under ~/.agent-desk/designs); undefined = the first one. */
+  design?: string
 }
 
 export function dataDir(): string {
@@ -51,7 +57,10 @@ export function loadConfig(): AppConfig {
     cloudflareTunnelToken: cfg.cloudflareTunnelToken,
     cloudflareHostname: cfg.cloudflareHostname,
     theme: cfg.theme === 'glass' ? 'glass' : 'classic',
-    codexPluginsOff: cfg.codexPluginsOff
+    codexPluginsOff: cfg.codexPluginsOff,
+    customLook: cfg.customLook,
+    customMods: cfg.customMods,
+    design: cfg.design
   }
   saveConfig(cached)
   return cached

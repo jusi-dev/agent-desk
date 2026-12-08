@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, ListPlus, Paperclip, Square, X } from 'lucide-react'
-import type { Session } from '@shared/protocol'
+import type { Block, Session } from '@shared/protocol'
 import { useStore } from '../lib/store'
+import { ModSlot } from '../lib/mods'
 import { BlockView } from './Blocks'
 import { ComposerBar } from './ComposerBar'
 
@@ -31,7 +32,10 @@ export function ChatView({ session }: { session: Session }) {
     e.preventDefault()
     addFiles(items.map((i) => i.getAsFile()!).filter(Boolean))
   }
-  const list = blocks[session.id]
+  const all = blocks[session.id]
+  // Queued messages wait pinned above the input instead of ending up between the running turn's output.
+  const list = useMemo(() => all?.filter((b) => !(b.kind === 'user' && b.queued)), [all])
+  const queued = useMemo(() => (all ?? []).filter((b): b is Extract<Block, { kind: 'user' }> => b.kind === 'user' && !!b.queued), [all])
   // Drafts live in the store (and localStorage) so switching sessions keeps unsent text.
   const text = drafts[session.id] ?? ''
   const setText = (v: string) => setDraft(session.id, v)
@@ -105,6 +109,7 @@ export function ChatView({ session }: { session: Session }) {
       }}
     >
       {dragOver && <div className="drop-hint">Dateien oder Bilder hier ablegen</div>}
+      <ModSlot name="chat-top" ctx={{ session }} />
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         {!list && <div className="dim pad">Lade…</div>}
         {list?.length === 0 && (
@@ -122,6 +127,16 @@ export function ChatView({ session }: { session: Session }) {
         {list?.slice(-limit).map((b) => <BlockView key={b.id} block={b} sessionId={session.id} />)}
       </div>
       <div className="composer-wrap">
+      {queued.length > 0 && (
+        <div className="queue-tray">
+          <div className="queue-title">
+            {queued.length === 1 ? 'Wartet, bis der Agent fertig ist' : `${queued.length} Nachrichten warten, bis der Agent fertig ist`}
+          </div>
+          {queued.map((b) => (
+            <BlockView key={b.id} block={b} sessionId={session.id} />
+          ))}
+        </div>
+      )}
       {files.length > 0 && (
         <div className="attach-row">
           {files.map((f, i) => (

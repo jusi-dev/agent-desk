@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { existsSync, readdirSync, statSync, createReadStream } from 'node:fs'
-import { extname, join, normalize, resolve } from 'node:path'
+import { existsSync, readdirSync, rmSync, statSync, createReadStream } from 'node:fs'
+import { extname, join, normalize, resolve, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { randomBytes } from 'node:crypto'
 import { homedir, networkInterfaces } from 'node:os'
 import { WebSocketServer, WebSocket } from 'ws'
 import QRCode from 'qrcode'
@@ -18,6 +20,7 @@ import type {
   CreateSessionInput,
   ForkSessionInput,
   ImportCandidate,
+  LookInfo,
   ModelOption,
   Provider,
   RemoteInfo,
@@ -45,6 +48,17 @@ import { addAccount, configDirFor, listAccounts, removeAccount } from './account
 import { claudeMarketplaceAction, claudePluginAction, claudePluginsState } from './plugins'
 import { mkdirSync, writeFileSync as writeFileSyncFs } from 'node:fs'
 import { dataDir } from './config'
+import { activeDesign, createDesign, designDir, designMcpScript, designsRoot, DesignsWatcher, enabledMods, ensureDesign, listDesigns, migrateLegacyDesign, renameDesign, setModEnabled } from './look'
+
+/** What the design agent's screenshot tool asks for (see look.ts). */
+export interface DesignShot {
+  view?: 'window' | 'phone' | 'tablet' | 'desktop'
+  open?: string
+  theme?: 'classic' | 'glass'
+  session?: string
+  /** The design the asking chat works on (previews show it, even when another one is active). */
+  design?: string
+}
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -64,6 +78,25 @@ const MIME: Record<string, string> = {
   '.pdf': 'application/pdf',
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8'
+}
+
+/** What a read-only preview client (the design agent's screenshots) may ask for. */
+const PREVIEW_ALLOWED = new Set<ClientMessage['t']>(['hello', 'session.open', 'models.list', 'usage.get', 'accounts.list', 'stats.get', 'prompts.list', 'automations.list', 'providers.status', 'projects.list', 'search', 'diff.get'])
+
+/** What the user's own design may consist of: CSS, fonts and images, plus scripts under mods/. */
+const LOOK_TYPES: Record<string, string> = {
+  '.css': 'text/css; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.svg': 'image/svg+xml'
 }
 
 /** Plain-text transcript for handing a conversation to a different agent. Keeps the last ~40k chars. */
@@ -125,6 +158,39 @@ export class CoreServer {
   onNotify: (n: { sessionId: string; title: string; body: string; kind: 'done' | 'approval' | 'error' }) => void = () => {}
   /** Host hook: open a URL in the user's default browser (desktop only). */
   onOpenExternal: (url: string) => void = () => {}
+  /** Host hook: dock icon from the own design (icon.png), null = the app's own. */
+  onDesignIcon: (file: string | null) => void = () => {}
+  /** Host hook: screenshot for the design agent (real window or a preview at another size). */
+  onDesignShot: (opts: DesignShot) => Promise<{ data: string; mime: string; note: string }> = async () => {
+    throw new Error('Screenshots gibt es nur in der Desktop-App')
+  }
+  /** Host hook: recent console lines of the app windows (newest last). */
+  onDesignConsole: () => string[] = () => []
+  /** Host hook: renders a design's thumbnail (preview.jpg in its folder). */
+  onDesignThumb: (slug: string) => Promise<void> = async () => {}
+  /** Host hook: moves a folder to the Trash; without a host it is deleted. */
+  onTrash: (path: string) => Promise<void> = async (path) => rmSync(path, { recursive: true, force: true })
+  private designIcon = ''
+  /** Bumped on every change of the active design so clients reload theme.css (and the mods). */
+  private lookVersion = Date.now()
+  private modsVersion = Date.now()
+  private designsWatcher = new DesignsWatcher((slug, kind) => {
+    const active = slug === activeDesign()
+    // design.json holds the mod switches too, so its changes reload the mods.
+    if (active && (kind === 'mods' || kind === 'meta')) this.modsVersion = Date.now()
+    if (active && kind === 'css') this.lookVersion = Date.now()
+    this.broadcast({ t: 'look', look: this.lookInfo() })
+    if (active && kind === 'css') this.syncDesignIcon()
+    if (kind !== 'meta') this.scheduleThumb(slug)
+  })
+  private thumbTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private thumbQueue: Promise<void> = Promise.resolve()
+  /**
+   * Per-run key for the design agent: opens screenshots and a read-only client connection (the previews),
+   * never the full API. Sessions get it in their tools' environment, so it changes with every app start.
+   */
+  readonly previewKey = randomBytes(18).toString('base64url')
+  private readonlyClients = new WeakSet<WebSocket>()
 
   constructor(
     private staticDir: string | null,
@@ -146,6 +212,8 @@ export class CoreServer {
     }
     this.claude.extraMcp = browserMcp
     this.codex.extraMcp = browserMcp
+    this.claude.scopedMcp = async (session) => this.designTools(session)
+    this.codex.scopedMcp = async (session) => this.designTools(session)
     this.automations = new Automations(
       (a) => this.runAutomation(a),
       (list) => this.broadcast({ t: 'automations', automations: list })
@@ -161,16 +229,22 @@ export class CoreServer {
       (sessionId, data) => this.broadcast({ t: 'term.data', sessionId, data }),
       (sessionId) => this.broadcast({ t: 'term.exit', sessionId })
     )
+    void this.setupDesigns(version)
     this.http = createServer((req, res) => this.handleHttp(req, res))
     this.wss = new WebSocketServer({ noServer: true })
     this.http.on('upgrade', (req, socket, head) => {
       const url = new URL(req.url ?? '/', 'http://x')
-      if (url.pathname !== '/ws' || url.searchParams.get('token') !== loadConfig().token) {
+      const token = url.searchParams.get('token')
+      const preview = token === this.previewKey
+      if (url.pathname !== '/ws' || (token !== loadConfig().token && !preview)) {
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
         socket.destroy()
         return
       }
-      this.wss.handleUpgrade(req, socket, head, (ws) => this.onConnection(ws))
+      this.wss.handleUpgrade(req, socket, head, (ws) => {
+        if (preview) this.readonlyClients.add(ws)
+        this.onConnection(ws)
+      })
     })
   }
 
@@ -187,6 +261,7 @@ export class CoreServer {
   }
 
   async close(): Promise<void> {
+    this.designsWatcher.stop()
     await this.browser.stop()
     this.automations.stop()
     this.tunnels.stopAll()
@@ -201,7 +276,7 @@ export class CoreServer {
   private handleHttp(req: IncomingMessage, res: ServerResponse): void {
     const url = new URL(req.url ?? '/', 'http://x')
     if (url.pathname.startsWith('/attachments/')) {
-      if (url.searchParams.get('token') !== loadConfig().token) {
+      if (url.searchParams.get('token') !== loadConfig().token && url.searchParams.get('token') !== this.previewKey) {
         res.writeHead(401)
         res.end()
         return
@@ -215,6 +290,14 @@ export class CoreServer {
       }
       res.writeHead(200, { 'content-type': MIME[extname(full)] ?? 'application/octet-stream', 'cache-control': 'private, max-age=3600' })
       createReadStream(full).pipe(res)
+      return
+    }
+    if (url.pathname.startsWith('/look/') || url.pathname.startsWith('/designs/')) {
+      this.serveDesign(url.pathname, res)
+      return
+    }
+    if (url.pathname.startsWith(`/design-api/${this.previewKey}/`)) {
+      void this.designApi(url.pathname.slice(`/design-api/${this.previewKey}/`.length), req, res)
       return
     }
     if (url.pathname === '/health') {
@@ -257,6 +340,172 @@ export class CoreServer {
       this.handle(ws, msg).catch((e) => this.send(ws, { t: 'error', message: (e as Error).message }))
     })
     this.send(ws, { t: 'hello', sessions: this.store.list(), groups: this.store.listGroups(), version: this.version })
+    this.send(ws, { t: 'look', look: this.lookInfo() })
+  }
+
+  /**
+   * The first version's single design folder becomes "Mein Design" (its chats follow); every design gets the
+   * guide and reference files of this version; then designs are watched and missing thumbnails rendered.
+   */
+  private async setupDesigns(version: string): Promise<void> {
+    try {
+      const moved = migrateLegacyDesign()
+      if (moved) {
+        for (const s of this.store.list()) {
+          if (s.projectPath !== moved.from && s.cwd !== moved.from) continue
+          this.patchSession(s.id, { projectPath: moved.to, cwd: moved.to, title: s.title === 'Design anpassen' ? 'Design „Mein Design“' : s.title })
+        }
+        const cfg = loadConfig()
+        cfg.design ??= moved.slug
+        saveConfig(cfg)
+        console.log(`[designs] moved ${moved.from} to ${moved.to}`)
+      }
+      for (const d of listDesigns()) await ensureDesign(d.slug, version)
+    } catch (e) {
+      console.warn('[designs] setup failed', (e as Error).message)
+    }
+    if (existsSync(designsRoot())) this.designsWatcher.start()
+    this.syncDesignIcon()
+    this.broadcast({ t: 'look', look: this.lookInfo() })
+    setTimeout(() => {
+      for (const d of listDesigns()) if (!d.preview) this.scheduleThumb(d.slug, 0)
+    }, 8000)
+  }
+
+  /** Renders a design's thumbnail a little after its last change, one design at a time. */
+  private scheduleThumb(slug: string, delay = 4000): void {
+    clearTimeout(this.thumbTimers.get(slug))
+    this.thumbTimers.set(
+      slug,
+      setTimeout(() => {
+        this.thumbTimers.delete(slug)
+        this.thumbQueue = this.thumbQueue
+          .then(() => this.onDesignThumb(slug))
+          .then(() => this.broadcast({ t: 'look', look: this.lookInfo() }))
+          .catch((e) => console.warn('[designs] thumbnail failed', slug, (e as Error).message))
+      }, delay)
+    )
+  }
+
+  /** Makes a design the active one (and switches the own design on). */
+  private activateDesign(slug: string): void {
+    const cfg = loadConfig()
+    cfg.design = slug
+    cfg.customLook = true
+    saveConfig(cfg)
+    this.lookVersion = this.modsVersion = Date.now()
+    this.broadcast({ t: 'look', look: this.lookInfo() })
+    this.syncDesignIcon()
+  }
+
+  private async newDesign(name: string, from?: string): Promise<string> {
+    const slug = await createDesign(name.trim() || 'Neues Design', this.version, from)
+    this.designsWatcher.start()
+    this.activateDesign(slug)
+    this.scheduleThumb(slug, 1500)
+    return slug
+  }
+
+  /** The design a chat works on, if it runs in a design folder. */
+  private designOf(session: Session): string | null {
+    const root = designsRoot() + sep
+    if (!session.projectPath.startsWith(root)) return null
+    const slug = session.projectPath.slice(root.length)
+    return listDesigns().some((d) => d.slug === slug) ? slug : null
+  }
+
+  /** Tells the host about the active design's dock icon when it appears, changes or the design is switched off. */
+  private syncDesignIcon(): void {
+    const active = activeDesign()
+    const file = active ? join(designDir(active), 'icon.png') : ''
+    const on = !!active && loadConfig().customLook !== false && existsSync(file)
+    const key = on ? `${file}:${statSync(file).mtimeMs}` : ''
+    if (key === this.designIcon) return
+    this.designIcon = key
+    this.onDesignIcon(on ? file : null)
+  }
+
+  private lookInfo(): LookInfo {
+    const cfg = loadConfig()
+    const active = activeDesign()
+    return {
+      root: designsRoot(),
+      designs: listDesigns().map(({ slug, name, mods, preview, updatedAt }) => ({ slug, name, mods, preview, updatedAt })),
+      active,
+      dir: active ? designDir(active) : null,
+      enabled: cfg.customLook !== false,
+      version: this.lookVersion,
+      mods: active ? enabledMods(active) : [],
+      modsEnabled: cfg.customMods !== false,
+      modsVersion: this.modsVersion
+    }
+  }
+
+  /** The design agent's tools (design-mcp.cjs) call in here. */
+  private async designApi(action: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const json = (status: number, body: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    }
+    try {
+      if (action === 'console') return json(200, { lines: this.onDesignConsole() })
+      if (action === 'screenshot' && req.method === 'POST') {
+        let body = ''
+        for await (const chunk of req) body += chunk
+        const opts = (body ? JSON.parse(body) : {}) as DesignShot
+        return json(200, await this.onDesignShot(opts))
+      }
+      json(404, { error: 'unbekannt' })
+    } catch (e) {
+      json(500, { error: (e as Error).message })
+    }
+  }
+
+  /** Extra tools for the chats that design Agent Desk (only those: they run in a design folder). */
+  private designTools(session: Session): Record<string, McpSpec> {
+    const slug = this.designOf(session)
+    if (!slug) return {}
+    return {
+      agent_desk_design: {
+        command: process.execPath,
+        args: [designMcpScript()],
+        env: { ELECTRON_RUN_AS_NODE: '1', AGENT_DESK_DESIGN: slug, AGENT_DESK_DESIGN_URL: `http://127.0.0.1:${loadConfig().port}/design-api/${this.previewKey}` }
+      }
+    }
+  }
+
+  /**
+   * Design files: /look/<token>/<file> is the active design, /designs/<token>/<slug>/<file> any design (previews,
+   * thumbnails). The token sits in the path, so relative url()s in the stylesheet carry it along. Hidden files are
+   * never served.
+   */
+  private serveDesign(pathname: string, res: ServerResponse): void {
+    const [, kind, token, ...rest] = pathname.split('/')
+    if (token !== loadConfig().token && token !== this.previewKey) {
+      res.writeHead(401)
+      res.end()
+      return
+    }
+    let rel = ''
+    let root = ''
+    try {
+      root = designDir((kind === 'designs' ? rest.shift() : activeDesign()) ?? '')
+      rel = decodeURIComponent(rest.join('/'))
+    } catch {
+      /* unknown design or malformed path: 404 below */
+    }
+    const full = resolve(root || '/nonexistent', normalize(rel))
+    const ext = extname(full).toLowerCase()
+    const script = rel.startsWith('mods/') && (ext === '.js' || ext === '.mjs')
+    const type = script ? 'text/javascript; charset=utf-8' : LOOK_TYPES[ext]
+    if (!root || !rel || !full.startsWith(root + sep) || rel.split('/').some((p) => p.startsWith('.')) || !type || !existsSync(full) || statSync(full).isDirectory()) {
+      res.writeHead(404)
+      res.end()
+      return
+    }
+    // An SVG opened directly could otherwise run script in the app's origin.
+    res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache', ...(script ? {} : { 'content-security-policy': "script-src 'none'" }) })
+    createReadStream(full).pipe(res)
   }
 
   private send(ws: WebSocket, msg: ServerMessage): void {
@@ -269,6 +518,8 @@ export class CoreServer {
   }
 
   private async handle(ws: WebSocket, msg: ClientMessage): Promise<void> {
+    // Preview clients (the design agent's screenshots) only look.
+    if (this.readonlyClients.has(ws) && !PREVIEW_ALLOWED.has(msg.t)) return
     switch (msg.t) {
       case 'hello':
         this.send(ws, { t: 'hello', sessions: this.store.list(), groups: this.store.listGroups(), version: this.version })
@@ -324,8 +575,21 @@ export class CoreServer {
         try {
           await this.providers[s.provider].rewind(s, target.rewindTo, dropped)
           if (s.provider === 'claude') {
-            // No marker means "before the first message": start a fresh conversation.
-            this.patchSession(s.id, target.rewindTo ? { resumeAt: target.rewindTo } : { providerSessionId: undefined, resumeAt: undefined, providerCheckpoint: undefined })
+            // A marker only works inside the conversation it came from. Without one (first message, or the
+            // conversation was handed over, e.g. after an account switch) start fresh with the earlier messages as context.
+            const earlier = blocks.slice(0, idx)
+            this.patchSession(
+              s.id,
+              target.rewindTo && s.providerSessionId
+                ? { resumeAt: target.rewindTo }
+                : {
+                    providerSessionId: undefined,
+                    resumeAt: undefined,
+                    providerCheckpoint: undefined,
+                    pendingFork: undefined,
+                    pendingContext: earlier.some((b) => b.kind === 'user') ? transcriptForHandoff(earlier) : undefined
+                  }
+            )
           }
           let fileNote = 'Dateiänderungen bleiben bestehen.'
           if (msg.restoreFiles && target.snapshot) {
@@ -433,6 +697,95 @@ export class CoreServer {
         this.send(ws, { t: 'accounts.loginStarted', sessionId: s.id, accountId: msg.id })
         return
       }
+      case 'look.set': {
+        if (msg.design !== undefined && listDesigns().some((d) => d.slug === msg.design)) this.activateDesign(msg.design)
+        const cfg = loadConfig()
+        if (msg.enabled !== undefined) cfg.customLook = msg.enabled
+        if (msg.mods !== undefined) cfg.customMods = msg.mods
+        saveConfig(cfg)
+        this.broadcast({ t: 'look', look: this.lookInfo() })
+        this.syncDesignIcon()
+        return
+      }
+      case 'design.create':
+      case 'design.rename':
+      case 'design.delete': {
+        try {
+          let slug: string | undefined
+          if (msg.t === 'design.create') slug = await this.newDesign(msg.name, msg.from)
+          else if (msg.t === 'design.rename') {
+            const before = listDesigns().find((d) => d.slug === msg.slug)?.name
+            renameDesign(msg.slug, msg.name)
+            await ensureDesign(msg.slug, this.version)
+            // Its chats are named after it.
+            for (const s of this.store.list()) if (s.projectPath === designDir(msg.slug) && before && s.title === `Design „${before}“`) this.patchSession(s.id, { title: `Design „${msg.name.trim()}“` })
+            slug = msg.slug
+          } else {
+            const dir = designDir(msg.slug)
+            if (!existsSync(dir)) throw new Error('Design nicht gefunden')
+            // Its chats lose their folder: stop and archive them.
+            for (const s of this.store.list()) {
+              if (s.projectPath !== dir) continue
+              this.providers[s.provider].dispose(s.id)
+              this.patchSession(s.id, { archived: true })
+            }
+            await this.onTrash(dir)
+            const cfg = loadConfig()
+            if (cfg.design === msg.slug) cfg.design = undefined
+            saveConfig(cfg)
+            this.lookVersion = this.modsVersion = Date.now()
+            this.syncDesignIcon()
+          }
+          this.broadcast({ t: 'look', look: this.lookInfo() })
+          this.send(ws, { t: 'design.result', req: msg.req, ok: true, slug })
+        } catch (e) {
+          this.send(ws, { t: 'design.result', req: msg.req, ok: false, message: (e as Error).message })
+        }
+        return
+      }
+      case 'mod.set': {
+        try {
+          setModEnabled(msg.design, msg.file, msg.enabled)
+          if (msg.design === activeDesign()) this.modsVersion = Date.now()
+          this.broadcast({ t: 'look', look: this.lookInfo() })
+          this.scheduleThumb(msg.design)
+        } catch (e) {
+          this.send(ws, { t: 'error', message: (e as Error).message })
+        }
+        return
+      }
+      case 'look.session': {
+        // A first design is created on demand; working on a design makes it the active one.
+        let slug = msg.design ?? activeDesign()
+        if (!slug) slug = await this.newDesign('Mein Design')
+        else if (slug !== activeDesign() || loadConfig().customLook === false) this.activateDesign(slug)
+        const dir = await ensureDesign(slug, this.version)
+        const name = listDesigns().find((d) => d.slug === slug)?.name ?? slug
+        // One chat per design and provider: reopen it instead of starting over.
+        let session = this.store.list().find((s) => s.projectPath === dir && s.provider === msg.provider && !s.archived)
+        if (!session) {
+          // Claude may edit theme.css without asking (Codex' default sandbox already allows writes in the folder).
+          session = await this.createSession({ provider: msg.provider, projectPath: dir, useWorktree: false, title: `Design „${name}“`, permissionMode: msg.provider === 'claude' ? 'acceptEdits' : undefined })
+          // Not a project of the user: keep it out of the recent folders.
+          const cfg = loadConfig()
+          cfg.recentProjects = cfg.recentProjects.filter((p) => p !== dir)
+          saveConfig(cfg)
+          this.upsertBlock(session.id, {
+            kind: 'system',
+            id: newId(),
+            ts: Date.now(),
+            level: 'info',
+            text: `Beschreibe, wie das Design „${name}“ aussehen soll, zum Beispiel „dunkles Violett, runde Ecken, grössere Schrift im Chat“ oder „nimm dieses Bild als Hintergrund“ (Bilder einfach in den Chat ziehen). Der Agent schreibt CSS und Mods in den Ordner des Designs; jede Änderung erscheint sofort. ⌘⇧L schaltet das eigene Design aus und wieder ein.`
+          })
+        }
+        this.send(ws, { t: 'session.created', req: msg.req, session })
+        return
+      }
+      case 'look.reveal': {
+        const slug = msg.design ?? activeDesign()
+        this.onOpenExternal(pathToFileURL(slug ? designDir(slug) : designsRoot()).href)
+        return
+      }
       case 'session.account': {
         const s = this.store.get(msg.id)
         if (!s || s.provider !== 'claude') return
@@ -443,6 +796,7 @@ export class CoreServer {
           return
         }
         this.providers.claude.dispose(s.id)
+        this.dropRewindMarkers(s.id)
         const blocks = this.store.getBlocks(s.id)
         const hasHistory = blocks.some((b) => b.kind === 'user')
         // The conversation lives in the old account's config dir: start fresh there and hand the transcript over.
@@ -466,11 +820,12 @@ export class CoreServer {
         return
       }
       case 'models.list': {
+        const accountId = msg.accountId ?? 'default'
         const [claude, codex] = await Promise.all([
-          this.claude.models(msg.force).catch(() => [] as ModelOption[]),
+          this.claude.models(msg.force, accountId).catch(() => [] as ModelOption[]),
           this.codex.models(msg.force).catch(() => [] as ModelOption[])
         ])
-        this.send(ws, { t: 'models', models: { claude, codex } })
+        this.send(ws, { t: 'models', models: { claude, codex }, accountId })
         return
       }
       case 'session.rename': {
@@ -892,6 +1247,19 @@ export class CoreServer {
     return next
   }
 
+  /**
+   * Rewind markers point into one provider conversation. Once the transcript is handed over to a fresh
+   * one (account switch, unusable resume) they would resume at entries that do not exist there.
+   */
+  private dropRewindMarkers(sessionId: string): void {
+    const blocks = this.store.getBlocks(sessionId)
+    if (!blocks.some((b) => b.kind === 'user' && b.rewindTo)) return
+    this.store.setBlocks(
+      sessionId,
+      blocks.map((b) => (b.kind === 'user' && b.rewindTo ? { ...b, rewindTo: undefined } : b))
+    )
+  }
+
   private upsertBlock(sessionId: string, block: Block): void {
     const blocks = this.store.getBlocks(sessionId)
     const i = blocks.findIndex((b) => b.id === block.id)
@@ -984,7 +1352,8 @@ export class CoreServer {
     }
     this.store.upsert(session)
     this.store.setBlocks(session.id, [
-      ...blocks.map((b) => ({ ...b })),
+      // Rewind markers of another provider's conversation mean nothing to the new one.
+      ...blocks.map((b) => (!same && b.kind === 'user' ? { ...b, rewindTo: undefined } : { ...b })),
       { kind: 'system', id: newId(), ts: now, level: 'info', text: `Fork von „${src.title}“${same ? '' : ` (${src.provider} → ${input.provider}, Verlauf wird beim ersten Prompt übergeben)`}` }
     ])
     this.broadcast({ t: 'sessions', sessions: this.store.list() })
@@ -1057,6 +1426,7 @@ export class CoreServer {
   private sinkFor(sessionId: string): SessionSink {
     return {
       upsert: (block) => this.upsertBlock(sessionId, block),
+      remove: (blockId) => this.removeBlock(sessionId, blockId),
       delta: (blockId, delta) => {
         const blocks = this.store.getBlocks(sessionId)
         const b = blocks.find((x) => x.id === blockId)
@@ -1103,9 +1473,13 @@ export class CoreServer {
   }
 
   private removeBlock(sessionId: string, blockId: string): void {
-    const blocks = this.store.getBlocks(sessionId).filter((b) => b.id !== blockId)
-    this.store.setBlocks(sessionId, blocks)
-    this.broadcast({ t: 'session.blocks', sessionId, blocks })
+    const blocks = this.store.getBlocks(sessionId)
+    if (!blocks.some((b) => b.id === blockId)) return
+    this.store.setBlocks(
+      sessionId,
+      blocks.filter((b) => b.id !== blockId)
+    )
+    this.broadcast({ t: 'block.remove', sessionId, blockId })
   }
 
   private saveAttachments(sessionId: string, items: { name: string; mime: string; data: string }[]): Attachment[] {
@@ -1188,6 +1562,7 @@ export class CoreServer {
         // The stored conversation is unusable (e.g. its original folder is gone). Start over with the transcript as context.
         const blocks = this.store.getBlocks(sessionId).filter((b) => !(b.kind === 'result' && !b.ok) && b.kind !== 'system')
         this.patchSession(sessionId, { providerSessionId: undefined, resumeAt: undefined, providerCheckpoint: undefined, pendingFork: undefined, pendingContext: undefined })
+        this.dropRewindMarkers(sessionId)
         sink.upsert({ kind: 'system', id: newId(), ts: Date.now(), level: 'warn', text: `Die gespeicherte Unterhaltung konnte nicht fortgesetzt werden (${e.message.split('\n')[0].slice(0, 160)}). Neue Unterhaltung mit dem bisherigen Verlauf als Kontext.` })
         const handoff = `${transcriptForHandoff(blocks.slice(0, -1))}\n\n---\n\nNeue Anweisung des Benutzers:\n${text}`
         await this.providers[s.provider].prompt(this.store.get(sessionId)!, handoff, sink, attachments)

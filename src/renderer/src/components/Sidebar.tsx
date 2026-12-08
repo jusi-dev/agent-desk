@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
 import { usePointerDrag } from '../lib/dnd'
 import { UsageMini } from './UsageDialog'
-import { Archive, ArchiveRestore, BarChart3, BookMarked, CalendarClock, ChevronDown, ChevronRight, Download, FolderPlus, Gauge, LayoutGrid, Plug, Search, MoreHorizontal, Pencil, Plus, Puzzle, Smartphone, Trash2, X } from 'lucide-react'
+import { AppWindow, Archive, ArchiveRestore, BarChart3, BookMarked, CalendarClock, ChevronDown, ChevronRight, Columns2, Download, FolderPlus, Gauge, LayoutGrid, Palette, Plug, Search, MoreHorizontal, Pencil, Plus, Puzzle, Smartphone, Trash2, X } from 'lucide-react'
 import { useStore } from '../lib/store'
-import type { Group, Session } from '@shared/protocol'
-import { ProviderBadge } from './icons'
+import type { Group, Provider, Session } from '@shared/protocol'
+import { ProviderBadge, ProviderLogo } from './icons'
+import { ModSlot, useModStatus } from '../lib/mods'
+import { ModSwitches } from './ModSwitches'
 
 export function Sidebar() {
-  const { sessions, groups, activeId, select, setDialog, isDesktop, version, connection, client, theme, setTheme } = useStore()
+  const { sessions, groups, activeId, panes, popouts, select, openBeside, setDialog, isDesktop, version, connection, client, theme, setTheme, look } = useStore()
+  const mods = useModStatus()
   const onDropSession = useCallback((id: string, groupId: string | null) => client?.send({ t: 'session.move', id, groupId }), [client])
   const { dragging, over: dragOver, onPointerDown } = usePointerDrag(onDropSession)
   useEffect(() => {
@@ -26,6 +29,12 @@ export function Sidebar() {
   const [showArchive, setShowArchive] = useState(false)
   const [tools, setTools] = useState(false)
   const archived = sessions.filter((s) => s.archived)
+
+  /** Opens the chat that restyles Agent Desk (theme.css in the design folder). */
+  const designWith = (provider: Provider) => {
+    client?.send({ t: 'look.session', req: Math.random().toString(36).slice(2), provider })
+    setTools(false)
+  }
 
   const createGroup = () => {
     if (newGroup?.trim()) client?.send({ t: 'group.create', name: newGroup })
@@ -61,9 +70,13 @@ export function Sidebar() {
   const renderSession = (s: Session) => (
     <div
       key={s.id}
-      className={`session-item ${s.id === activeId ? 'active' : ''}`}
+      className={`session-item ${s.id === activeId ? 'active' : panes.includes(s.id) ? 'open' : ''}`}
+      data-provider={s.provider}
+      data-status={s.status}
       onPointerDown={onPointerDown(s.id, s.title)}
-      onClick={() => select(s.id)}
+      // ⌘/Ctrl-click opens the chat beside the current one (split view).
+      onClick={(e) => (e.metaKey || e.ctrlKey ? openBeside(s.id) : select(s.id))}
+      title={popouts.includes(s.id) ? 'Auch in eigenem Fenster offen' : undefined}
       onContextMenu={(e) => {
         e.preventDefault()
         setMenuFor(menuFor === s.id ? null : s.id)
@@ -87,6 +100,12 @@ export function Sidebar() {
         )}
         <span className="p">{s.worktree ? s.worktree.branch : s.lastPreview ?? ''}</span>
       </span>
+      {popouts.includes(s.id) && (
+        <span className="popout-mark" title="In eigenem Fenster offen">
+          <AppWindow size={13} />
+        </span>
+      )}
+      <ModSlot name="session-item" ctx={{ session: s }} />
       <span className={`dot ${s.status}`} />
       <button
         className="icon tiny menu-btn"
@@ -99,6 +118,15 @@ export function Sidebar() {
       </button>
       {menuFor === s.id && (
         <div className="menu" onClick={(e) => e.stopPropagation()}>
+          <button disabled={s.id === activeId && panes.length === 1} onClick={() => (openBeside(s.id), setMenuFor(null))} title="Auch mit ⌘-Klick">
+            <Columns2 size={13} /> Daneben öffnen
+          </button>
+          {isDesktop && (
+            <button onClick={() => (void window.agentDesk?.popout(s.id), setMenuFor(null))}>
+              <AppWindow size={13} /> In eigenem Fenster öffnen
+            </button>
+          )}
+          <div className="menu-sep" />
           <div className="menu-title">Verschieben nach</div>
           {groups.map((g) => (
             <button key={g.id} disabled={g.id === s.groupId} onClick={() => (client?.send({ t: 'session.move', id: s.id, groupId: g.id }), setMenuFor(null))}>
@@ -145,6 +173,7 @@ export function Sidebar() {
         <button className="primary block with-icon" onClick={() => setDialog('new')}>
           <Plus size={15} /> Neue Session
         </button>
+        <ModSlot name="sidebar-top" />
       </div>
       <div className="sidebar-list">
         {newGroup !== null && (
@@ -234,6 +263,7 @@ export function Sidebar() {
           {dragging.label}
         </div>
       )}
+      <ModSlot name="sidebar-foot" />
       <UsageMini />
       <div className="sidebar-foot">
         <button className="ghost with-icon" title="Suche (⌘K)" onClick={() => setDialog('search')}>
@@ -285,6 +315,34 @@ export function Sidebar() {
                   </div>
                 )}
               </div>
+              <div className="menu-sep" />
+              <div className="menu-title">Eigenes Design</div>
+              {look?.active && (
+                <label className="menu-check" title="Eigenes Design ein- und ausschalten, auch mit ⌘⇧L">
+                  <input type="checkbox" checked={look.enabled} onChange={(e) => client?.send({ t: 'look.set', enabled: e.target.checked })} />
+                  <span className="grow ellipsis">{look.designs.find((d) => d.slug === look.active)?.name ?? 'Eingeschaltet'}</span>
+                  <span className="dim small">⌘⇧L</span>
+                </label>
+              )}
+              {look?.active && (look.designs.find((d) => d.slug === look.active)?.mods.length ?? 0) > 0 && (
+                <>
+                  <label className="menu-check" title="Alle Mods dieses Designs ein- und ausschalten">
+                    <input type="checkbox" checked={look.modsEnabled} disabled={!look.enabled} onChange={(e) => client?.send({ t: 'look.set', mods: e.target.checked })} />
+                    <span className="grow">Mods</span>
+                    {mods.errors.length > 0 && <span className="small danger-text">{mods.errors.length} Fehler</span>}
+                  </label>
+                  {look.enabled && look.modsEnabled && <ModSwitches design={look.active} className="sub" />}
+                </>
+              )}
+              <button onClick={() => (setDialog('designs'), setTools(false))} title="Designs wechseln, duplizieren, umbenennen, löschen">
+                <Palette size={13} /> Designs{look?.designs.length ? ` (${look.designs.length})` : ''}…
+              </button>
+              <button onClick={() => designWith('claude')} title="Ein Agent gestaltet das aktive Design, jede Änderung erscheint sofort">
+                <ProviderLogo provider="claude" size={13} /> Mit Claude gestalten
+              </button>
+              <button onClick={() => designWith('codex')} title="Ein Agent gestaltet das aktive Design, jede Änderung erscheint sofort">
+                <ProviderLogo provider="codex" size={13} /> Mit Codex gestalten
+              </button>
             </div>
           )}
         </span>
